@@ -8,7 +8,10 @@
     "build": "next build",
     "start": "next start",
     "test": "node --experimental-strip-types --test tests/*.test.mjs",
+    "test:all": "npm test && npx tsc --noEmit && npm run build",
     "db:migrate": "node scripts/migrate-rbac.mjs && node scripts/migrate-portal.mjs && node scripts/migrate-billing.mjs && node scripts/migrate-memberships.mjs && node scripts/migrate-payments.mjs && node scripts/migrate-cash.mjs && node scripts/migrate-products.mjs && node scripts/migrate-class-credits.mjs && node scripts/migrate-cash-shifts.mjs",
+    "db:reset:test": "npm run db:migrate && npm run seed:demo && npm run seed:notifications",
+    "guard:demo": "node scripts/assert-demo-target.mjs",
     "seed:demo": "node scripts/seed-demo.mjs",
     "seed:notifications": "node scripts/seed-notifications.mjs"
   },

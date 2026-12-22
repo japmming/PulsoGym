@@ -12,6 +12,7 @@
  */
 import nextEnv from '@next/env'
 import pg from 'pg'
+import { assertDemoTarget } from './assert-demo-target.mjs'
 
 const { loadEnvConfig } = nextEnv
 loadEnvConfig(process.cwd())
@@ -224,6 +225,7 @@ const classDefs = [
 
 async function main() {
   if (!process.env.DATABASE_URL) throw new Error('Falta DATABASE_URL en .env.local')
+  await assertDemoTarget({ pool, slug: gymSlug })
 
   const { rows: gymRows } = await pool.query(
     `select g.id, g."userId", g.name, g.slug, g.timezone, g.currency, u.email

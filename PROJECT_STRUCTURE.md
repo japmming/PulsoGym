@@ -50,8 +50,11 @@ lib/
   payments/mercadopago.ts    # Checkout Pro fallback, signature verification and status mapping
 scripts/
   migrate-*.mjs              # Additive, idempotent database migrations run by npm run db:migrate
+  assert-demo-target.mjs     # Seed guard: blocks production, unknown DB hosts and protected gyms
   seed-demo.mjs              # Fictional demo data for the My GymPro test gym (npm run seed:demo)
   seed-notifications.mjs     # Notification-focused demo data scoped by gym slug
+.github/
+  workflows/ci.yml           # Tests, types and build; optional manual QA data reset
 supabase/
   schema.sql                 # PostgreSQL schema, tenant relationships, indexes, and RLS policies
 ```
@@ -97,6 +100,9 @@ Class bookings consume a class credit when a waitlisted member is promoted/confi
 
 The demo seed depends on the additive migrations accepting the current domain states: `member_memberships` allows `active`, `paused`, `cancelled`, `frozen` and `expired`, `payments` allows `voided`, and `class_reservations` uses the `member_id` column that Drizzle maps to the `memberId` property. The check-in screen resolves access with the gym's own timezone and distinguishes frozen, cancelled and inactive memberships from genuinely expired ones.
 
+### Ambientes de prueba
+
+Ver `TEST_ENVIRONMENT.md`. El repositorio prevé tres ambientes (`dev`, `qa` y `producción`) con bases de datos separadas y variables propias. `npm run guard:demo` y la guardia interna de los seeds impiden sembrar datos ficticios en producción o sobre gimnasios reales. `npm run db:reset:test` migra y reinicia los datos demo, y `npm run test:all` ejecuta pruebas, chequeo de tipos y build. `.github/workflows/ci.yml` ejecuta la verificación en cada PR y permite reiniciar QA de forma manual.
 
 ### Billing configuration
 

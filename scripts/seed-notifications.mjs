@@ -10,6 +10,7 @@
  */
 import nextEnv from '@next/env'
 import pg from 'pg'
+import { assertDemoTarget } from './assert-demo-target.mjs'
 
 const { loadEnvConfig } = nextEnv
 loadEnvConfig(process.cwd())
@@ -34,6 +35,7 @@ function birthdayFrom(year, monthDay) {
 
 async function main() {
   if (!process.env.DATABASE_URL) throw new Error('Falta DATABASE_URL en .env.local')
+  await assertDemoTarget({ pool, slug: gymSlug })
 
   const { rows } = await pool.query(
     'SELECT id, "userId", timezone FROM gym_profiles WHERE slug = $1 LIMIT 1',

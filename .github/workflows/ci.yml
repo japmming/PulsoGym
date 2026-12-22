@@ -1,0 +1,78 @@
+name: CI
+
+on:
+  push:
+    branches: [dev, qa, main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      reset_qa_data:
+        description: Migrar y reiniciar los datos demo de QA
+        type: boolean
+        default: false
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Tests, tipos y build
+    runs-on: ubuntu-latest
+    env:
+      BETTER_AUTH_SECRET: ci-build-only-secret-not-para-produccion-0001
+      BETTER_AUTH_URL: http://localhost:3000
+      APP_URL: http://localhost:3000
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/cache@v4
+        with:
+          path: ${{ github.workspace }}/.next/cache
+          key: ${{ runner.os }}-nextjs-${{ hashFiles('**/package-lock.json') }}-${{ hashFiles('**/*.js', '**/*.jsx', '**/*.ts', '**/*.tsx') }}
+          restore-keys: |
+            ${{ runner.os }}-nextjs-${{ hashFiles('**/package-lock.json') }}-
+
+      - name: Instalar dependencias
+        run: npm ci
+
+      - name: Pruebas unitarias
+        run: npm test
+
+      - name: Comprobar tipos
+        run: npx tsc --noEmit
+
+      - name: Compilar
+        run: npm run build
+
+  reset-qa-data:
+    name: Migrar y sembrar QA
+    needs: verify
+    if: github.event_name == 'workflow_dispatch' && inputs.reset_qa_data
+    runs-on: ubuntu-latest
+    environment: qa
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL_QA }}
+      PULSO_ENV: qa
+      DEMO_GYM_SLUG: my-gympro-75e482
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Instalar dependencias
+        run: npm ci
+
+      - name: Validar objetivo de la siembra
+        run: npm run guard:demo
+
+      - name: Migrar y reiniciar datos demo
+        run: npm run db:reset:test
