@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react"
 import { CornerDownLeft, Search, type LucideIcon } from "lucide-react"
+import { useDialogA11y } from "@/lib/use-dialog-a11y"
 
 export type PaletteItem = {
   id: string
@@ -23,6 +24,8 @@ export default function CommandPalette({
   const [query, setQuery] = useState("")
   const [activeIndex, setActiveIndex] = useState(0)
   const inputRef = useRef<HTMLInputElement>(null)
+  const dialogRef = useRef<HTMLElement>(null)
+  useDialogA11y(open, dialogRef, onClose)
 
   const filtered = useMemo(() => {
     const normalized = query.trim().toLocaleLowerCase("es")
@@ -37,18 +40,6 @@ export default function CommandPalette({
     const timer = window.setTimeout(() => inputRef.current?.focus(), 20)
     return () => window.clearTimeout(timer)
   }, [open])
-
-  useEffect(() => {
-    if (!open) return
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault()
-        onClose()
-      }
-    }
-    document.addEventListener("keydown", onKeyDown)
-    return () => document.removeEventListener("keydown", onKeyDown)
-  }, [open, onClose])
 
   useEffect(() => {
     setActiveIndex(index => Math.min(index, Math.max(filtered.length - 1, 0)))
@@ -75,7 +66,7 @@ export default function CommandPalette({
   }
 
   return <div className="command-backdrop" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) onClose() }}>
-    <section className="command-dialog" role="dialog" aria-modal="true" aria-labelledby="command-title">
+    <section className="command-dialog" role="dialog" aria-modal="true" aria-labelledby="command-title" ref={dialogRef} tabIndex={-1}>
       <h2 id="command-title" className="sr-only">Buscar y navegar</h2>
       <label className="command-search">
         <Search size={18} />

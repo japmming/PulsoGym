@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto'
 import { revalidatePath } from 'next/cache'
 import { db } from '@/lib/db'
 import { requireGymContext } from '@/lib/gym-context'
-import { gymAuditLogs, gymMembers, gymProfiles, productSaleItems, productSales, products } from '@/lib/db/schema'
+import { gymAuditLogs, gymMembers, productSaleItems, productSales, products } from '@/lib/db/schema'
 import type { PaymentMethod } from '@/lib/payment-types'
 import { roundMoney } from '@/lib/cash-cycle'
 import {
@@ -17,6 +17,7 @@ import {
   stockState,
 } from '@/lib/retail-cycle'
 import { dateInTimezone, offsetIsoDate } from '@/lib/dashboard-analytics'
+import { assertNotInClosedCashSession } from '@/lib/cash-session-guard'
 import { compareBy, normalizeTableQuery, sliceTable, type TableQuery, type TableResult } from '@/lib/pagination'
 
 const METHODS: PaymentMethod[] = ['cash', 'yape', 'transfer', 'card']
@@ -195,21 +196,20 @@ export async function getRetailData(): Promise<RetailOverview> {
   const { gymId } = access
   const timeZone = access.gym.timezone
   const today = dateInTimezone(new Date(), timeZone)
-  const historyFrom = offsetIsoDate(today, -220)
+  const historyFrom = offsetIsoDate(today, -29)
   const fromDate = new Date(`${historyFrom}T00:00:00Z`)
 
   const [productRows, saleRows] = await Promise.all([
     db.select().from(products)
       .where(eq(products.gymId, gymId))
-      .orderBy(desc(products.isActive), products.name)
-      .limit(500),
+      .orderBy(desc(products.isActive), products.name),
     db.select().from(productSales)
       .where(and(eq(productSales.gymId, gymId), gte(productSales.createdAt, fromDate)))
-      .orderBy(desc(productSales.createdAt))
-      .limit(4000),
+      .orderBy(desc(productSales.createdAt)),
   ])
 
-  const saleIds = saleRows.map(sale => sale.id)
+  const recent = saleRows.slice(0, 40)
+  const saleIds = [...new Set(saleRows.map(sale => sale.id))]
   const itemRows = saleIds.length
     ? await db.select().from(productSaleItems)
         .where(and(eq(productSaleItems.gymId, gymId), inArray(productSaleItems.saleId, saleIds)))
@@ -274,7 +274,7 @@ export async function getRetailData(): Promise<RetailOverview> {
       outOfStockCount: activeProducts.filter(product => stockState(product.stock, product.minStock) === 'out').length,
     },
     topProducts: [...topBucket.values()].sort((a, b) => b.amount - a.amount).slice(0, 6),
-    recentSales: saleRows.slice(0, 40).map(sale => toSaleRecord(sale, itemsBySale.get(sale.id) ?? [])),
+    recentSales: recent.map(sale => toSaleRecord(sale, itemsBySale.get(sale.id) ?? [])),
   }
 }
 
@@ -291,7 +291,6 @@ export async function getRetailReport(days = 30): Promise<RetailReport> {
   const saleRows = await db.select().from(productSales)
     .where(and(eq(productSales.gymId, gymId), gte(productSales.createdAt, queryFrom)))
     .orderBy(desc(productSales.createdAt))
-    .limit(4000)
   const saleIds = saleRows.map(sale => sale.id)
   const itemRows = saleIds.length
     ? await db.select().from(productSaleItems)
@@ -398,12 +397,23 @@ export async function listProducts(query: ProductTableQuery = {}): Promise<Table
 export async function listProductSales(query: SaleTableQuery = {}): Promise<TableResult<ProductSaleRecord>> {
   const { gymId } = await requireGymContext('products.view')
   const parsed = normalizeTableQuery(query, SALE_SORTS)
-  const timeZone = (await db.select({ timezone: gymProfiles.timezone }).from(gymProfiles).where(eq(gymProfiles.id, gymId)).limit(1))[0]?.timezone ?? 'America/Lima'
-  const from = new Date(`${offsetIsoDate(dateInTimezone(new Date(), timeZone), -220)}T00:00:00Z`)
   const rows = await db.select().from(productSales)
-    .where(and(eq(productSales.gymId, gymId), gte(productSales.createdAt, from)))
-    .orderBy(desc(productSales.createdAt)).limit(4000)
-  const saleIds = rows.map(sale => sale.id)
+    .where(eq(productSales.gymId, gymId))
+    .orderBy(desc(productSales.createdAt))
+  const search = parsed.search.toLocaleLowerCase('es')
+  const voided = query.voided === 'voided' ? 'voided' : query.voided === 'active' ? 'active' : ''
+  const filtered = rows.filter(row => {
+    if (voided === 'voided' && !row.voidedAt) return false
+    if (voided === 'active' && row.voidedAt) return false
+    return !search || `${row.memberName ?? ''} ${row.voidReason ?? ''}`.toLocaleLowerCase('es').includes(search)
+  })
+  const sorted = [...filtered].sort(compareBy(row => {
+    if (parsed.sort === 'total') return row.total
+    if (parsed.sort === 'memberName') return row.memberName
+    return row.createdAt.getTime()
+  }, parsed.direction))
+  const table = sliceTable(sorted, parsed)
+  const saleIds = table.items.map(sale => sale.id)
   const itemRows = saleIds.length
     ? await db.select().from(productSaleItems)
         .where(and(eq(productSaleItems.gymId, gymId), inArray(productSaleItems.saleId, saleIds)))
@@ -415,19 +425,7 @@ export async function listProductSales(query: SaleTableQuery = {}): Promise<Tabl
     entry.push({ id: item.id, productId: item.productId, name: item.name, quantity: item.quantity, unitPrice: item.unitPrice, unitCost: item.unitCost, lineTotal: item.lineTotal })
     itemsBySale.set(item.saleId, entry)
   }
-  const search = parsed.search.toLocaleLowerCase('es')
-  const voided = query.voided === 'voided' ? 'voided' : query.voided === 'active' ? 'active' : ''
-  const filtered = rows.filter(row => {
-    if (voided === 'voided' && !row.voidedAt) return false
-    if (voided === 'active' && row.voidedAt) return false
-    return !search || `${row.memberName} ${row.voidReason ?? ''}`.toLocaleLowerCase('es').includes(search)
-  })
-  const sorted = [...filtered].sort(compareBy(row => {
-    if (parsed.sort === 'total') return row.total
-    if (parsed.sort === 'memberName') return row.memberName
-    return row.createdAt.getTime()
-  }, parsed.direction))
-  return sliceTable(sorted.map(row => toSaleRecord(row, itemsBySale.get(row.id) ?? [])), parsed)
+  return { ...table, items: table.items.map(row => toSaleRecord(row, itemsBySale.get(row.id) ?? [])) }
 }
 
 export async function createProduct(input: {
@@ -682,6 +680,7 @@ export async function voidProductSale(id: string, reason?: string): Promise<Prod
       .for('update').limit(1)
     if (!sale) throw new Error('Venta no encontrada')
     if (sale.voidedAt) throw new Error('Esta venta ya fue anulada')
+    await assertNotInClosedCashSession(tx, gymId, sale.createdAt, 'venta')
 
     const items = await tx.select().from(productSaleItems)
       .where(and(eq(productSaleItems.gymId, gymId), eq(productSaleItems.saleId, id)))

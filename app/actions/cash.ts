@@ -24,6 +24,10 @@ const MAX_AMOUNT = 1_000_000
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0]
 type QueryRunner = Pick<typeof db, 'select'>
 
+function isUniqueViolation(error: unknown) {
+  return typeof error === 'object' && error !== null && 'code' in error && (error as { code?: string }).code === '23505'
+}
+
 export type CashSessionStatus = 'open' | 'closed'
 
 export type CashSessionRecord = {
@@ -38,7 +42,7 @@ export type CashSessionRecord = {
   notes: string | null
   openedAt: string
   closedAt: string | null
-  // Efectivo cobrado (membresÃ­as + productos) y su parte de tienda.
+  // Efectivo cobrado (membresías + productos) y su parte de tienda.
   cashCollected: number
   retailCash: number
   retailCount: number
@@ -203,7 +207,7 @@ async function cashCollectedForSessionWithTx(tx: QueryRunner, gymId: string, ses
   }
 }
 
-/** Datos de caja del dÃ­a, cobros recientes y antigÃ¼edad de la deuda. */
+/** Datos de caja del día, cobros recientes y antigüedad de la deuda. */
 export async function getFinanceOverview(): Promise<FinanceOverview> {
   const access = await requireGymContext('finance.view')
   const { gymId } = access
@@ -229,6 +233,7 @@ export async function getFinanceOverview(): Promise<FinanceOverview> {
       total: productSales.total,
       method: productSales.method,
       createdAt: productSales.createdAt,
+      voidedAt: productSales.voidedAt,
     }).from(productSales)
       .where(and(
         eq(productSales.gymId, gymId),
@@ -237,22 +242,20 @@ export async function getFinanceOverview(): Promise<FinanceOverview> {
       )),
     db.select().from(cashSessions)
       .where(eq(cashSessions.gymId, gymId))
-      .orderBy(desc(cashSessions.businessDate))
-      .limit(30),
+      .orderBy(desc(cashSessions.businessDate)),
     db.select().from(cashExpenses)
       .where(and(eq(cashExpenses.gymId, gymId), gte(cashExpenses.createdAt, historyFrom)))
-      .orderBy(desc(cashExpenses.createdAt))
-      .limit(1000),
+      .orderBy(desc(cashExpenses.createdAt)),
     db.select({ amount: payments.amount, amountPaid: payments.amountPaid, dueDate: payments.dueDate })
       .from(payments)
       .where(and(eq(payments.gymId, gymId), inArray(payments.status, ['pending', 'overdue']))),
     db.select({ cashPinEnabled: gymProfiles.cashPinEnabled }).from(gymProfiles).where(eq(gymProfiles.id, gymId)).limit(1),
     db.select().from(cashChecks)
       .where(and(eq(cashChecks.gymId, gymId), gte(cashChecks.createdAt, historyFrom)))
-      .orderBy(desc(cashChecks.createdAt)).limit(100),
+      .orderBy(desc(cashChecks.createdAt)),
   ])
 
-  // Cobros por dÃ­a y mes. Los abonos parciales cuentan como ingreso cuando se
+  // Cobros por día y mes. Los abonos parciales cuentan como ingreso cuando se
   // reciben, igual que un pago completo; las ventas de tienda se suman aparte.
   const collectedByDate = new Map<string, Map<PaymentMethod, { amount: number; count: number }>>()
   const collectedByMonth = new Map<string, number>()
@@ -307,10 +310,33 @@ export async function getFinanceOverview(): Promise<FinanceOverview> {
     expensesBySession.set(expense.sessionId, entry)
   }
 
-  const recentSessions = await Promise.all(sessionRows.map(async row => {
-    const cashForShift = await cashCollectedForSessionWithTx(db, gymId, row)
-    return toSessionRecord(row, cashForShift.total, cashForShift.retail, cashForShift.retailCount, expensesBySession.get(row.id)?.total ?? 0)
-  }))
+  // Se calcula el efectivo de cada turno en memoria a partir de los cobros ya
+  // cargados para el rango, evitando 2 consultas por turno (problema N+1).
+  const now = new Date()
+  const recentSessions = sessionRows.map(row => {
+    const to = row.closedAt ?? now
+    let allocationTotal = 0
+    for (const allocation of allocationRows) {
+      if (allocation.method !== 'cash') continue
+      if (allocation.createdAt >= row.openedAt && allocation.createdAt <= to) allocationTotal += allocation.amount
+    }
+    let retailCash = 0
+    let retailCount = 0
+    for (const sale of saleRows) {
+      if (sale.method !== 'cash' || sale.voidedAt) continue
+      if (sale.createdAt >= row.openedAt && sale.createdAt <= to) {
+        retailCash += sale.total
+        retailCount += 1
+      }
+    }
+    return toSessionRecord(
+      row,
+      roundMoney(allocationTotal + retailCash),
+      roundMoney(retailCash),
+      retailCount,
+      expensesBySession.get(row.id)?.total ?? 0,
+    )
+  })
   const openSession = recentSessions.find(session => session.status === 'open') ?? null
   const todaySessions = recentSessions.filter(session => session.businessDate === today)
   const lastClosedToday = [...todaySessions].reverse().find(session => session.status === 'closed')
@@ -368,7 +394,7 @@ export async function getFinanceOverview(): Promise<FinanceOverview> {
   }
 }
 
-/** Reporte de cobranza para 7, 30 o 90 dÃ­as. */
+/** Reporte de cobranza para 7, 30 o 90 días. */
 export async function getCollectionReport(days = 30): Promise<CollectionReport> {
   const access = await requireGymContext('finance.view')
   const { gymId } = access
@@ -486,41 +512,51 @@ export async function getCollectionReport(days = 30): Promise<CollectionReport> 
   }
 }
 
-/** Abre la caja del dÃ­a con un fondo inicial. */
+/** Abre la caja del día con un fondo inicial. */
 export async function openCashSession(input: { openingFloat: number; notes?: string }): Promise<CashSessionRecord> {
   const access = await requireGymContext('finance.manage')
   const { gymId, userId } = access
   const openingFloat = parseMoney(input?.openingFloat, true)
-  if (openingFloat === null) throw new Error('El fondo inicial debe ser un importe vÃ¡lido')
+  if (openingFloat === null) throw new Error('El fondo inicial debe ser un importe válido')
   const notes = typeof input?.notes === 'string' ? input.notes.trim().slice(0, 240) : ''
   const businessDate = localDate(new Date(), access.gym.timezone)
   const sessionId = randomUUID()
 
-  const row = await db.transaction(async tx => {
-    const [open] = await tx.select({ id: cashSessions.id }).from(cashSessions)
-      .where(and(eq(cashSessions.gymId, gymId), eq(cashSessions.status, 'open'))).limit(1)
-    if (open) throw new Error('Ya hay una caja abierta. CiÃ©rrala antes de abrir otra.')
-    const [shiftRow] = await tx.select({ value: max(cashSessions.shiftNumber) }).from(cashSessions)
-      .where(and(eq(cashSessions.gymId, gymId), eq(cashSessions.businessDate, businessDate)))
-    const shiftNumber = Number(shiftRow?.value ?? 0) + 1
+  let row
+  try {
+    row = await db.transaction(async tx => {
+      // Bloqueo por gimnasio para evitar dos turnos abiertos en carreras concurrentes.
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${gymId}))`)
+      const [open] = await tx.select({ id: cashSessions.id }).from(cashSessions)
+        .where(and(eq(cashSessions.gymId, gymId), eq(cashSessions.status, 'open'))).limit(1)
+      if (open) throw new Error('Ya hay una caja abierta. Ciérrala antes de abrir otra.')
+      const [shiftRow] = await tx.select({ value: max(cashSessions.shiftNumber) }).from(cashSessions)
+        .where(and(eq(cashSessions.gymId, gymId), eq(cashSessions.businessDate, businessDate)))
+      const shiftNumber = Number(shiftRow?.value ?? 0) + 1
 
-    const [created] = await tx.insert(cashSessions).values({
-      id: sessionId,
-      gymId,
-      businessDate,
-      shiftNumber,
-      openingFloat,
-      expectedCash: openingFloat,
-      notes: notes || null,
-      openedByUserId: userId,
-    }).returning()
-    await tx.insert(gymAuditLogs).values({
-      id: randomUUID(), gymId, actorUserId: userId, action: 'cash.session_opened',
-      entityType: 'cash_session', entityId: sessionId,
-      metadata: { businessDate, shiftNumber, openingFloat, notes: notes || null },
+      const [created] = await tx.insert(cashSessions).values({
+        id: sessionId,
+        gymId,
+        businessDate,
+        shiftNumber,
+        openingFloat,
+        expectedCash: openingFloat,
+        notes: notes || null,
+        openedByUserId: userId,
+      }).returning()
+      await tx.insert(gymAuditLogs).values({
+        id: randomUUID(), gymId, actorUserId: userId, action: 'cash.session_opened',
+        entityType: 'cash_session', entityId: sessionId,
+        metadata: { businessDate, shiftNumber, openingFloat, notes: notes || null },
+      })
+      return created
     })
-    return created
-  })
+  } catch (error) {
+    if (isUniqueViolation(error)) {
+      throw new Error('Ya hay una caja abierta. Ciérrala antes de abrir otra.')
+    }
+    throw error
+  }
 
   revalidateCashViews()
   return toSessionRecord(row, 0, 0, 0, 0)
@@ -578,7 +614,7 @@ export async function addCashExpense(input: { description: string; amount: numbe
   const description = typeof input?.description === 'string' ? input.description.trim().slice(0, 160) : ''
   const amount = parseMoney(input?.amount)
   if (!description) throw new Error('Describe el egreso de caja')
-  if (amount === null) throw new Error('El egreso debe ser un importe vÃ¡lido')
+  if (amount === null) throw new Error('El egreso debe ser un importe válido')
 
   const row = await db.transaction(async tx => {
     const [session] = await tx.select({ id: cashSessions.id }).from(cashSessions)
@@ -613,7 +649,7 @@ export async function closeCashSession(input: { countedCash: number; notes?: str
   const access = await requireGymContext('finance.manage')
   const { gymId, userId } = access
   const countedCash = parseMoney(input?.countedCash, true)
-  if (countedCash === null) throw new Error('El monto contado debe ser un importe vÃ¡lido')
+  if (countedCash === null) throw new Error('El monto contado debe ser un importe válido')
   const notes = typeof input?.notes === 'string' ? input.notes.trim().slice(0, 240) : ''
   let cashCollectedResult = 0
   let retailCashResult = 0
@@ -678,7 +714,7 @@ export async function recordCashCheck(input: { countedCash: number; notes?: stri
   const access = await requireGymContext('finance.manage')
   const { gymId, userId } = access
   const countedCash = parseMoney(input?.countedCash, true)
-  if (countedCash === null) throw new Error('El monto contado debe ser un importe vÃ¡lido')
+  if (countedCash === null) throw new Error('El monto contado debe ser un importe válido')
   const notes = typeof input?.notes === 'string' ? input.notes.trim().slice(0, 240) : ''
 
   const row = await db.transaction(async tx => {
@@ -718,7 +754,7 @@ export async function recordCashCheck(input: { countedCash: number; notes?: stri
   }
 }
 
-/** Configura o desactiva el PIN que protege la ediciÃ³n de cierres. */
+/** Configura o desactiva el PIN que protege la edición de cierres. */
 export async function configureCashPin(input: { pin: string | null }) {
   const access = await requireGymContext('settings.manage')
   if (access.role !== 'gym_admin') throw new Error('Sólo un administrador puede configurar el PIN de caja')
@@ -728,7 +764,7 @@ export async function configureCashPin(input: { pin: string | null }) {
     revalidateCashViews()
     return { enabled: false }
   }
-  if (!isValidCashPin(input?.pin)) throw new Error('El PIN debe tener entre 4 y 8 dÃ­gitos')
+  if (!isValidCashPin(input?.pin)) throw new Error('El PIN debe tener entre 4 y 8 dígitos')
   const hash = await hashCashPin(input.pin)
   await db.update(gymProfiles).set({ cashPinHash: hash, cashPinEnabled: true, updatedAt: new Date() }).where(eq(gymProfiles.id, access.gymId))
   revalidatePath('/configuracion')
@@ -753,7 +789,7 @@ export async function updateClosedCashSession(input: { sessionId: string; pin: s
 
   const hasCount = input?.countedCash !== undefined
   const countedCash = hasCount ? parseMoney(input.countedCash, true) : null
-  if (hasCount && countedCash === null) throw new Error('El monto contado debe ser un importe vÃ¡lido')
+  if (hasCount && countedCash === null) throw new Error('El monto contado debe ser un importe válido')
   const notes = typeof input?.notes === 'string' ? input.notes.trim().slice(0, 240) : ''
 
   const row = await db.transaction(async tx => {

@@ -25,6 +25,7 @@ import {
   type PortalMembershipStatus,
 } from '@/lib/portal'
 import { remainingBalance } from '@/lib/payment-cycle'
+import { chargeClassCredit, refundClassCredit } from '@/lib/class-credits-server'
 
 export type PortalPayment = {
   id: string
@@ -438,6 +439,16 @@ export async function reservePortalClass(sessionId: string) {
         sql`${classReservations.status} IN ('booked', 'attended')`,
       ))
     const status = Number(bookedCount.value) < session.capacity ? 'booked' : 'waitlist'
+    let creditsCharged = false
+    if (status === 'booked') {
+      const charge = await chargeClassCredit(tx, access.gymId, access.memberId, today)
+      if (!charge.ok) {
+        throw new Error(charge.reason === 'no-membership'
+          ? 'No tienes una membresía vigente para reservar clases.'
+          : 'No tienes créditos de clase disponibles para confirmar tu lugar.')
+      }
+      creditsCharged = true
+    }
     const reservationId = randomUUID()
     const [created] = await tx.insert(classReservations).values({
       id: reservationId,
@@ -447,6 +458,7 @@ export async function reservePortalClass(sessionId: string) {
       memberId: access.memberId,
       memberName: access.member.name,
       status,
+      creditsCharged,
     }).returning()
     await tx.insert(gymAuditLogs).values({
       id: randomUUID(),
@@ -493,6 +505,10 @@ export async function cancelPortalReservation(reservationId: string) {
     if (!session) throw new Error('La clase ya no existe.')
     if (session.startsAt.getTime() <= Date.now()) throw new Error('La clase ya comenzó; no se puede cancelar.')
 
+    let creditRefunded = false
+    if (reservation.creditsCharged) {
+      creditRefunded = await refundClassCredit(tx, access.gymId, access.memberId, todayIn(access.gym.timezone))
+    }
     await tx.delete(classReservations).where(eq(classReservations.id, reservation.id))
     await tx.insert(gymAuditLogs).values({
       id: randomUUID(),
@@ -501,7 +517,7 @@ export async function cancelPortalReservation(reservationId: string) {
       action: 'class.reservation_cancelled',
       entityType: 'class_reservation',
       entityId: reservation.id,
-      metadata: { sessionId: reservation.sessionId, source: 'portal' },
+      metadata: { sessionId: reservation.sessionId, source: 'portal', creditRefunded },
     })
   })
 

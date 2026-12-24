@@ -1,3 +1,4 @@
+import { createHash, timingSafeEqual } from 'node:crypto'
 import { NextResponse } from 'next/server'
 import { expireClassWaitlist } from '@/lib/classes-server'
 
@@ -13,7 +14,10 @@ async function run(request: Request) {
   if (!secret) return NextResponse.json({ error: 'cron_not_configured' }, { status: 503 })
   const authorization = request.headers.get('authorization') ?? ''
   const provided = authorization.startsWith('Bearer ') ? authorization.slice(7).trim() : ''
-  if (provided !== secret) return NextResponse.json({ error: 'unauthorized' }, { status: 401 })
+  // Se compara por hash para evitar fugas por longitud y ataques de tiempo.
+  const expected = createHash('sha256').update(secret).digest()
+  const actual = createHash('sha256').update(provided).digest()
+  if (!timingSafeEqual(expected, actual)) return NextResponse.json({ error: 'unauthorized' }, { status: 401 })
 
   try {
     const result = await expireClassWaitlist()

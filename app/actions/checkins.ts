@@ -61,17 +61,21 @@ export async function getCheckinData() {
   const access = await requireGymContext('checkins.operate')
   const { gymId } = access
   const [assignments, unpaid, records] = await Promise.all([
-    db.select({ id: memberMemberships.id, name: memberMemberships.memberName, startsOn: memberMemberships.startsOn, endsOn: memberMemberships.endsOn, status: memberMemberships.status, planName: membershipPlans.name, memberStatus: gymMembers.status })
+    db.select({ id: memberMemberships.id, memberId: memberMemberships.memberId, name: memberMemberships.memberName, startsOn: memberMemberships.startsOn, endsOn: memberMemberships.endsOn, status: memberMemberships.status, planName: membershipPlans.name, memberStatus: gymMembers.status })
       .from(memberMemberships)
       .innerJoin(membershipPlans, and(eq(membershipPlans.id, memberMemberships.planId), eq(membershipPlans.gymId, gymId)))
       .leftJoin(gymMembers, and(eq(gymMembers.id, memberMemberships.memberId), eq(gymMembers.gymId, gymId)))
       .where(eq(memberMemberships.gymId, gymId))
-      .orderBy(desc(memberMemberships.createdAt)).limit(300),
-    db.select({ memberName: payments.memberName }).from(payments).where(and(eq(payments.gymId, gymId), inArray(payments.status, ['pending', 'overdue']))),
+      .orderBy(desc(memberMemberships.createdAt)),
+    db.select({ memberId: payments.memberId, memberName: payments.memberName })
+      .from(payments)
+      .where(and(eq(payments.gymId, gymId), inArray(payments.status, ['pending', 'overdue']))),
     db.select().from(checkinRecords).where(eq(checkinRecords.gymId, gymId)).orderBy(desc(checkinRecords.checkedAt)).limit(20),
   ])
   const today = todayIn(access.gym.timezone)
-  const pendingNames = new Set(unpaid.map(item => item.memberName.trim().toLocaleLowerCase()))
+  const pendingIds = new Set(unpaid.map(item => item.memberId).filter((value): value is string => Boolean(value)))
+  // Fallback a nombre normalizado únicamente para pagos legados sin memberId.
+  const pendingLegacyNames = new Set(unpaid.filter(item => !item.memberId).map(item => item.memberName.trim().toLocaleLowerCase()))
   const members: CheckinMember[] = assignments.map(item => ({
     id: item.id,
     name: item.name,
@@ -79,7 +83,9 @@ export async function getCheckinData() {
     startsOn: item.startsOn,
     endsOn: item.endsOn,
     status: accessState(item, today),
-    hasPendingPayment: pendingNames.has(item.name.trim().toLocaleLowerCase()),
+    hasPendingPayment: item.memberId
+      ? pendingIds.has(item.memberId)
+      : pendingLegacyNames.has(item.name.trim().toLocaleLowerCase()),
   }))
   return { members, records: records.map(row => ({ ...row, checkedAt: row.checkedAt.toISOString() })) satisfies CheckinRecord[], timeZone: access.gym.timezone }
 }
@@ -113,7 +119,7 @@ export async function listCheckinRecords(query: TableQuery = {}): Promise<TableR
   const parsed = normalizeTableQuery(query, RECENT_SORTS)
   const rows = await db.select().from(checkinRecords)
     .where(eq(checkinRecords.gymId, gymId))
-    .orderBy(desc(checkinRecords.checkedAt)).limit(300)
+    .orderBy(desc(checkinRecords.checkedAt))
   const search = parsed.search.toLocaleLowerCase('es')
   const filtered = rows.filter(row => !search || row.memberName.toLocaleLowerCase('es').includes(search))
   const records: CheckinRecord[] = filtered.map(row => ({ ...row, checkedAt: row.checkedAt.toISOString() }))
@@ -128,7 +134,7 @@ export async function recordCheckin(membershipId: string): Promise<CheckinRecord
   const { userId, gymId, gym } = await requireGymContext('checkins.operate')
   if (typeof membershipId !== 'string' || !/^[\da-f-]{36}$/i.test(membershipId)) throw new Error('El código QR no es válido')
   const today = todayIn(gym.timezone)
-  return db.transaction(async tx => {
+  const record = await db.transaction(async tx => {
     const [membership] = await tx.select().from(memberMemberships)
       .where(and(eq(memberMemberships.id, membershipId), eq(memberMemberships.gymId, gymId)))
       .limit(1).for('update')
@@ -144,9 +150,16 @@ export async function recordCheckin(membershipId: string): Promise<CheckinRecord
     const [plan] = await tx.select({ name: membershipPlans.name }).from(membershipPlans)
       .where(and(eq(membershipPlans.id, membership.planId), eq(membershipPlans.gymId, gymId))).limit(1)
     if (!plan) throw new Error('El plan asociado ya no está disponible')
-    const unpaid = await tx.select({ id: payments.id }).from(payments).where(and(
-      eq(payments.gymId, gymId), sql`lower(trim(${payments.memberName})) = ${membership.memberName.trim().toLocaleLowerCase()}`, inArray(payments.status, ['pending', 'overdue']),
-    )).limit(1)
+    // La deuda se verifica por memberId; el nombre normalizado se usa sólo para
+    // pagos legados sin vínculo de socio, evitando bloqueos entre homónimos.
+    const unpaid = await tx.select({ id: payments.id }).from(payments)
+      .where(and(
+        eq(payments.gymId, gymId),
+        inArray(payments.status, ['pending', 'overdue']),
+        membership.memberId
+          ? eq(payments.memberId, membership.memberId)
+          : and(sql`${payments.memberId} is null`, sql`lower(trim(${payments.memberName})) = ${membership.memberName.trim().toLocaleLowerCase()}`),
+      )).limit(1)
     if (unpaid.length) throw new Error('El socio tiene un pago pendiente. Revisa su cuenta antes de autorizar el ingreso.')
     const [existing] = await tx.select({ id: checkinRecords.id }).from(checkinRecords).where(and(
       eq(checkinRecords.gymId, gymId), eq(checkinRecords.membershipId, membershipId), eq(checkinRecords.localDate, today),
@@ -159,7 +172,8 @@ export async function recordCheckin(membershipId: string): Promise<CheckinRecord
       id: randomUUID(), gymId, actorUserId: userId, action: 'checkin.recorded', entityType: 'membership', entityId: membershipId,
       metadata: { localDate: today },
     })
-    revalidateCheckinViews()
     return { ...record, checkedAt: record.checkedAt.toISOString() }
   })
+  revalidateCheckinViews()
+  return record
 }

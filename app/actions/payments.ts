@@ -11,6 +11,7 @@ import { isValidIsoDate, membershipEndDate, paymentAmountInCents } from '@/lib/o
 import { renewalStartDate } from '@/lib/membership-cycle'
 import { applyAllocation, remainingBalance } from '@/lib/payment-cycle'
 import { sweepOverduePayments } from '@/lib/payments-server'
+import { assertNotInClosedCashSession } from '@/lib/cash-session-guard'
 import { compareBy, normalizeTableQuery, sliceTable, type TableQuery, type TableResult } from '@/lib/pagination'
 
 type NewPaymentInput = {
@@ -479,6 +480,16 @@ export async function voidPayment(id: string, reason: string): Promise<PaymentRe
       .where(and(eq(payments.id, id), eq(payments.gymId, gymId))).for('update').limit(1)
     if (!payment) throw new Error('Payment not found')
     if (payment.status !== 'paid') throw new Error('Solo se pueden anular cobros ya pagados')
+
+    // Si cualquier abono del cobro entró en un turno cerrado, el arqueo ya fue
+    // firmado con ese efectivo y la anulación dejaría el comprobante incoherente.
+    const allocations = await tx.select({ createdAt: paymentAllocations.createdAt })
+      .from(paymentAllocations)
+      .where(and(eq(paymentAllocations.paymentId, payment.id), eq(paymentAllocations.gymId, gymId)))
+    const movementDates = [payment.createdAt, ...allocations.map(row => row.createdAt)]
+    for (const movementAt of movementDates) {
+      await assertNotInClosedCashSession(tx, gymId, movementAt, 'cobro')
+    }
 
     let membershipCancelled = false
     if (payment.membershipId) {

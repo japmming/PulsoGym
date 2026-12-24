@@ -56,12 +56,14 @@ export function buildTableResult<T>(
   total: number,
   query: NormalizedTableQuery,
 ): TableResult<T> {
+  const pageCount = Math.max(1, Math.ceil(total / query.pageSize))
+  const page = Math.min(Math.max(1, query.page), pageCount)
   return {
     items,
     total,
-    page: query.page,
+    page,
     pageSize: query.pageSize,
-    pageCount: Math.max(1, Math.ceil(total / query.pageSize)),
+    pageCount,
   }
 }
 
@@ -70,7 +72,10 @@ export function buildTableResult<T>(
  * Las acciones la usan para devolver sólo la página solicitada al cliente.
  */
 export function sliceTable<T>(items: T[], query: NormalizedTableQuery): TableResult<T> {
-  return buildTableResult(items.slice(query.offset, query.offset + query.pageSize), items.length, query)
+  const pageCount = Math.max(1, Math.ceil(items.length / query.pageSize))
+  const page = Math.min(Math.max(1, query.page), pageCount)
+  const offset = (page - 1) * query.pageSize
+  return buildTableResult(items.slice(offset, offset + query.pageSize), items.length, { ...query, page })
 }
 
 /** Comparador genérico para ordenar en servidor sin duplicar lógica en cada acción. */

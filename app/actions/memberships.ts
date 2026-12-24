@@ -71,11 +71,8 @@ function readPlanInput(input: PlanInput) {
 
 export async function getMembershipData() {
   const { gymId } = await requireGymContext('memberships.view')
-  const [plans, assignments] = await Promise.all([
-    db.select().from(membershipPlans).where(eq(membershipPlans.gymId, gymId)).orderBy(desc(membershipPlans.createdAt)),
-    db.select().from(memberMemberships).where(eq(memberMemberships.gymId, gymId)).orderBy(desc(memberMemberships.createdAt)).limit(100),
-  ])
-  return { plans, assignments }
+  const plans = await db.select().from(membershipPlans).where(eq(membershipPlans.gymId, gymId)).orderBy(desc(membershipPlans.createdAt))
+  return { plans }
 }
 
 export type AssignmentCounts = { total: number; active: number; paused: number; endingSoon: number }
@@ -95,13 +92,17 @@ function assignmentCountsFor(assignments: MemberMembership[], timeZone: string):
   }
 }
 
-/** Listado de membresías asignadas paginado en servidor, con búsqueda y estado. */
-export async function listAssignments(query: MembershipTableQuery = {}): Promise<TableResult<MemberMembership>> {
+/** Listado de membresías asignadas paginado en servidor, con búsqueda, estado y agregados. */
+export async function listAssignments(query: MembershipTableQuery = {}): Promise<TableResult<MemberMembership> & { counts: AssignmentCounts }> {
   const { gymId } = await requireGymContext('memberships.view')
   const parsed = normalizeTableQuery(query, ASSIGNMENT_SORTS)
-  const rows = await db.select().from(memberMemberships)
-    .where(eq(memberMemberships.gymId, gymId))
-    .orderBy(desc(memberMemberships.createdAt)).limit(1000)
+  const [rows, profile] = await Promise.all([
+    db.select().from(memberMemberships)
+      .where(eq(memberMemberships.gymId, gymId))
+      .orderBy(desc(memberMemberships.createdAt)),
+    db.select({ timezone: gymProfiles.timezone }).from(gymProfiles).where(eq(gymProfiles.id, gymId)).limit(1),
+  ])
+  const counts = assignmentCountsFor(rows, profile[0]?.timezone ?? 'America/Lima')
   const search = parsed.search.toLocaleLowerCase('es')
   const status = typeof query.status === 'string' && query.status !== 'Todos' ? query.status : ''
   const filtered = rows.filter(row => {
@@ -115,14 +116,14 @@ export async function listAssignments(query: MembershipTableQuery = {}): Promise
     if (parsed.sort === 'status') return row.status
     return row.createdAt.getTime()
   }, parsed.direction))
-  return sliceTable(sorted, parsed)
+  return { ...sliceTable(sorted, parsed), counts }
 }
 
 /** Agregados del módulo de membresías, separados de la página consultada. */
 export async function getAssignmentCounts(): Promise<AssignmentCounts> {
   const { gymId } = await requireGymContext('memberships.view')
   const [assignments, profile] = await Promise.all([
-    db.select().from(memberMemberships).where(eq(memberMemberships.gymId, gymId)).limit(1000),
+    db.select().from(memberMemberships).where(eq(memberMemberships.gymId, gymId)),
     db.select({ timezone: gymProfiles.timezone }).from(gymProfiles).where(eq(gymProfiles.id, gymId)).limit(1),
   ])
   return assignmentCountsFor(assignments, profile[0]?.timezone ?? 'America/Lima')

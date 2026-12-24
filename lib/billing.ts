@@ -286,18 +286,25 @@ export function billingGate(
  * La confirmación manual es un respaldo administrativo. Con pasarela conectada
  * sólo los correos de operación de Pulso pueden usarla; sin pasarela sigue
  * disponible para el modo piloto. `BILLING_ALLOW_MANUAL_CONFIRMATION=true`
- * habilita explícitamente el modo piloto en producción.
+ * habilita explícitamente el modo piloto sólo en entornos no productivos.
  */
 export function manualConfirmationAllowed(
   email: string,
   env: Record<string, string | undefined> = process.env,
 ) {
-  if (env.BILLING_ALLOW_MANUAL_CONFIRMATION === 'true') return true
-
+  const isProduction = env.NODE_ENV === 'production' || env.PULSO_ENV === 'production'
   const allowlist = (env.PLATFORM_ADMIN_EMAILS ?? '')
     .split(',')
     .map(value => value.trim().toLowerCase())
     .filter(Boolean)
+
+  // En producción se falla cerrado: sin allowlist explícita, nunca se permite.
+  if (isProduction) {
+    if (allowlist.length === 0) return false
+    return allowlist.includes(email.trim().toLowerCase())
+  }
+
+  if (env.BILLING_ALLOW_MANUAL_CONFIRMATION === 'true') return true
   if (allowlist.length > 0) return allowlist.includes(email.trim().toLowerCase())
 
   const culqiReady = Boolean(env.CULQI_SECRET_KEY && env.CULQI_PUBLIC_KEY)

@@ -115,6 +115,8 @@ export const classReservations = pgTable('class_reservations', {
   memberId: text('member_id'),
   memberName: text('memberName').notNull(),
   status: text('status').notNull().default('booked'),
+  // Indica si esta reserva descontó un crédito de la membresía del socio.
+  creditsCharged: boolean('credits_charged').notNull().default(false),
   createdAt: timestamp('createdAt', { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [index('class_reservations_user_session_status_idx').on(table.userId, table.sessionId, table.status), index('class_reservations_gym_session_status_idx').on(table.gymId, table.sessionId, table.status), index('class_reservations_gym_member_idx').on(table.gymId, table.memberId)])
 
@@ -188,7 +190,7 @@ export const payments = pgTable('payments', {
   voidReason: text('voidReason'),
   updatedAt: timestamp('updatedAt', { withTimezone: true }).notNull().defaultNow(),
   createdAt: timestamp('createdAt', { withTimezone: true }).notNull().defaultNow(),
-}, (table) => [index('payments_user_created_idx').on(table.userId, table.createdAt), index('payments_user_member_idx').on(table.userId, table.memberId), index('payments_gym_created_idx').on(table.gymId, table.createdAt), index('payments_gym_member_idx').on(table.gymId, table.memberId), index('payments_gym_status_idx').on(table.gymId, table.status)])
+}, (table) => [index('payments_user_created_idx').on(table.userId, table.createdAt), index('payments_user_member_idx').on(table.userId, table.memberId), index('payments_gym_created_idx').on(table.gymId, table.createdAt), index('payments_gym_member_idx').on(table.gymId, table.memberId), index('payments_gym_status_idx').on(table.gymId, table.status), index('payments_gym_due_date_idx').on(table.gymId, table.dueDate)])
 
 export const paymentAllocations = pgTable('payment_allocations', {
   id: text('id').primaryKey(),
@@ -257,6 +259,7 @@ export const cashExpenses = pgTable('cash_expenses', {
   createdAt: timestamp('createdAt', { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [
   index('cash_expenses_gym_session_idx').on(table.gymId, table.sessionId),
+  index('cash_expenses_gym_created_idx').on(table.gymId, table.createdAt),
 ])
 
 /**
@@ -305,6 +308,7 @@ export const productSales = pgTable('product_sales', {
 }, (table) => [
   index('product_sales_gym_created_idx').on(table.gymId, table.createdAt),
   index('product_sales_gym_method_idx').on(table.gymId, table.method),
+  index('product_sales_gym_voided_created_idx').on(table.gymId, table.voidedAt, table.createdAt),
 ])
 
 /** Detalle de una venta con nombre, precio y costo capturados al momento. */

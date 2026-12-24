@@ -1,12 +1,14 @@
 'use server'
 
-import { and, asc, count, desc, eq, gte, inArray, lt, sql } from 'drizzle-orm'
+import { and, asc, count, desc, eq, gte, inArray, isNull, lt, or, sql } from 'drizzle-orm'
 import { randomUUID } from 'node:crypto'
 import { revalidatePath } from 'next/cache'
 import { db } from '@/lib/db'
 import { requireGymContext } from '@/lib/gym-context'
 import { classReservations, classSessions, gymAuditLogs, gymMembers, gymProfiles, memberMemberships, membershipPlans } from '@/lib/db/schema'
 import { creditsRemaining, noClassCreditMessage, waitlistClosed } from '@/lib/class-credits'
+import { chargeClassCredit, refundClassCredit, resolveClassMember } from '@/lib/class-credits-server'
+import { dateInTimezone, zonedLocalToUtc } from '@/lib/dashboard-analytics'
 import { whatsappHref } from '@/lib/whatsapp'
 import { compareBy, normalizeTableQuery, sliceTable, type TableQuery, type TableResult } from '@/lib/pagination'
 
@@ -24,12 +26,16 @@ const CLASS_SORTS = ['startsAt', 'name', 'coach'] as const
 
 /** Horario paginado en servidor para el día seleccionado. */
 export async function listClassSessions(query: ClassTableQuery = {}): Promise<TableResult<ClassScheduleSession>> {
-  const sessions = await getClassSchedule()
+  const { gymId } = await requireGymContext('classes.view')
+  const [sessions, [profile]] = await Promise.all([
+    getClassSchedule(),
+    db.select({ timezone: gymProfiles.timezone }).from(gymProfiles).where(eq(gymProfiles.id, gymId)).limit(1),
+  ])
   const parsed = normalizeTableQuery(query, CLASS_SORTS)
   const date = typeof query.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(query.date) ? query.date : ''
   const search = parsed.search.toLocaleLowerCase('es')
   const filtered = sessions.filter(session => {
-    const local = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Lima', year: 'numeric', month: '2-digit', day: '2-digit' }).format(session.startsAt)
+    const local = dateInTimezone(session.startsAt, profile?.timezone ?? 'America/Lima')
     return (!date || local === date) && (!search || `${session.name} ${session.coach}`.toLocaleLowerCase('es').includes(search))
   })
   const sorted = [...filtered].sort(compareBy(session => {
@@ -73,7 +79,8 @@ export async function createClassSession(input: { name: string; coach: string; d
   if (!name || name.length > 100 || !coach || coach.length > 100 || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) throw new Error('Revisa los datos de la clase')
   if (!Number.isInteger(durationMinutes) || durationMinutes < 10 || durationMinutes > 240 || !Number.isInteger(capacity) || capacity < 1 || capacity > 100) throw new Error('Duración o aforo inválidos')
   if (!['FUERZA', 'PILATES', 'CARDIO', 'BIENESTAR'].includes(category)) throw new Error('Disciplina inválida')
-  const startsAt = new Date(`${date}T${time}:00-05:00`)
+  const [profile] = await db.select({ timezone: gymProfiles.timezone }).from(gymProfiles).where(eq(gymProfiles.id, gymId)).limit(1)
+  const startsAt = zonedLocalToUtc(date, time, profile?.timezone ?? 'America/Lima')
   if (Number.isNaN(startsAt.getTime())) throw new Error('Fecha inválida')
   const sessionId = randomUUID()
   const created = await db.transaction(async tx => {
@@ -86,19 +93,47 @@ export async function createClassSession(input: { name: string; coach: string; d
 }
 
 export async function reserveClass(sessionId: string, memberNameInput: string) {
-  const { userId, gymId } = await requireGymContext('classes.manage')
+  const { userId, gymId, gym } = await requireGymContext('classes.manage')
   const memberName = typeof memberNameInput === 'string' ? memberNameInput.trim() : ''
   if (typeof sessionId !== 'string' || !/^[\da-f-]{36}$/i.test(sessionId) || !memberName || memberName.length > 120) throw new Error('Revisa los datos de la reserva')
+  const today = dateInTimezone(new Date(), gym.timezone)
   const result = await db.transaction(async (tx) => {
     const [session] = await tx.select().from(classSessions).where(and(eq(classSessions.id, sessionId), eq(classSessions.gymId, gymId))).limit(1).for('update')
     if (!session) throw new Error('Clase no encontrada')
-    const [existing] = await tx.select().from(classReservations).where(and(eq(classReservations.gymId, gymId), eq(classReservations.sessionId, sessionId), sql`lower(${classReservations.memberName}) = lower(${memberName})`)).limit(1)
+    const member = await resolveClassMember(tx, gymId, null, memberName)
+    const [existing] = await tx.select().from(classReservations).where(and(
+      eq(classReservations.gymId, gymId),
+      eq(classReservations.sessionId, sessionId),
+      or(
+        member ? eq(classReservations.memberId, member.id) : sql`false`,
+        and(isNull(classReservations.memberId), sql`lower(trim(${classReservations.memberName})) = ${memberName.toLocaleLowerCase()}`),
+      ),
+    )).limit(1)
     if (existing) throw new Error('Este socio ya tiene una reserva para la clase')
     const [bookedCount] = await tx.select({ value: count() }).from(classReservations).where(and(eq(classReservations.gymId, gymId), eq(classReservations.sessionId, sessionId), sql`${classReservations.status} IN ('booked', 'attended')`))
     const status = Number(bookedCount.value) < session.capacity ? 'booked' : 'waitlist'
+    if (status === 'waitlist' && waitlistClosed(session.startsAt)) {
+      throw new Error('La lista de espera ya está cerrada para esta clase')
+    }
+    let creditsCharged = false
+    if (status === 'booked') {
+      if (!member) throw new Error('No encontramos el perfil del socio para validar sus créditos de clase')
+      const charge = await chargeClassCredit(tx, gymId, member.id, today)
+      if (!charge.ok) {
+        throw new Error(charge.reason === 'no-membership'
+          ? 'El socio no tiene una membresía vigente para reservar clases'
+          : 'El socio no tiene créditos de clase disponibles para confirmar su lugar')
+      }
+      creditsCharged = true
+    }
     const reservationId = randomUUID()
-    const [reservation] = await tx.insert(classReservations).values({ id: reservationId, gymId, userId, sessionId, memberName, status }).returning()
-    await tx.insert(gymAuditLogs).values({ id: randomUUID(), gymId, actorUserId: userId, action: 'class.reservation_created', entityType: 'class_reservation', entityId: reservationId, metadata: { sessionId, status } })
+    const [reservation] = await tx.insert(classReservations).values({
+      id: reservationId, gymId, userId, sessionId,
+      memberId: member?.id ?? null,
+      memberName: member?.name ?? memberName,
+      status, creditsCharged,
+    }).returning()
+    await tx.insert(gymAuditLogs).values({ id: randomUUID(), gymId, actorUserId: userId, action: 'class.reservation_created', entityType: 'class_reservation', entityId: reservationId, metadata: { sessionId, status, memberId: member?.id ?? null, creditsCharged } })
     return reservation
   })
   revalidateClassViews()
@@ -144,74 +179,44 @@ export async function promoteClassWaitlist(reservationId: string): Promise<Promo
     if (Number(bookedCount.value) >= session.capacity) throw new Error('La clase no tiene lugares disponibles')
 
     const [profile] = await tx.select({ name: gymProfiles.name, timezone: gymProfiles.timezone }).from(gymProfiles).where(eq(gymProfiles.id, gymId)).limit(1)
-    const today = new Intl.DateTimeFormat('en-CA', { timeZone: profile?.timezone ?? 'America/Lima', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
-    let creditsAllowed: number | null = null
-    let creditsUsed = 0
-    let phone: string | null = null
+    const member = await resolveClassMember(tx, gymId, reservation.memberId, reservation.memberName)
+    if (!member) {
+      throw new Error('No encontramos el perfil del socio para confirmar su lugar')
+    }
+    // Si la reserva es legada sin memberId, se vincula al socio resuelto.
+    if (!reservation.memberId) {
+      await tx.update(classReservations).set({ memberId: member.id })
+        .where(and(eq(classReservations.id, reservation.id), eq(classReservations.gymId, gymId)))
+    }
+    const today = dateInTimezone(new Date(), profile?.timezone ?? 'America/Lima')
+    const charge = await chargeClassCredit(tx, gymId, member.id, today)
 
-    if (reservation.memberId) {
-      const [member] = await tx.select({ phone: gymMembers.phone }).from(gymMembers)
-        .where(and(eq(gymMembers.id, reservation.memberId), eq(gymMembers.gymId, gymId))).limit(1)
-      phone = member?.phone ?? null
-      const [activeMembership] = await tx.select({
-        id: memberMemberships.id,
-        creditsUsed: memberMemberships.creditsUsed,
-        classCredits: membershipPlans.classCredits,
-      })
-        .from(memberMemberships)
-        .innerJoin(membershipPlans, and(eq(membershipPlans.id, memberMemberships.planId), eq(membershipPlans.gymId, gymId)))
-        .where(and(
-          eq(memberMemberships.gymId, gymId),
-          eq(memberMemberships.memberId, reservation.memberId),
-          eq(memberMemberships.status, 'active'),
-          sql`${memberMemberships.endsOn} >= ${today}`,
-        ))
-        .orderBy(desc(memberMemberships.endsOn)).limit(1)
-
-      if (!activeMembership) {
-        const message = `Hola ${reservation.memberName}! Quedaste en lista de espera para ${session.name}, pero no encontramos una membresía activa para confirmar tu lugar. Escríbenos para regularizarla.`
-        return {
-          outcome: 'no-credits' as const,
-          reservationId: reservation.id,
-          memberName: reservation.memberName,
-          message,
-          href: whatsappHref(phone, message),
-          creditsAllowed: 0,
-          creditsUsed: 0,
-        }
+    if (!charge.ok) {
+      const message = charge.reason === 'no-membership'
+        ? `Hola ${reservation.memberName}! Quedaste en lista de espera para ${session.name}, pero no encontramos una membresía activa para confirmar tu lugar. Escríbenos para regularizarla.`
+        : noClassCreditMessage({ name: reservation.memberName, gymName: profile?.name, className: session.name, coach: session.coach })
+      return {
+        outcome: 'no-credits' as const,
+        reservationId: reservation.id,
+        memberName: reservation.memberName,
+        message,
+        href: whatsappHref(member.phone, message),
+        creditsAllowed: charge.creditsAllowed,
+        creditsUsed: charge.creditsUsed,
       }
-
-      creditsAllowed = activeMembership.classCredits
-      creditsUsed = activeMembership.creditsUsed
-      if (creditsRemaining(creditsAllowed, creditsUsed) === 0) {
-        const message = noClassCreditMessage({ name: reservation.memberName, gymName: profile?.name, className: session.name, coach: session.coach })
-        return {
-          outcome: 'no-credits' as const,
-          reservationId: reservation.id,
-          memberName: reservation.memberName,
-          message,
-          href: whatsappHref(phone, message),
-          creditsAllowed: Number(creditsAllowed ?? 0),
-          creditsUsed,
-        }
-      }
-
-      await tx.update(memberMemberships)
-        .set({ creditsUsed: creditsUsed + 1, updatedAt: new Date() })
-        .where(and(eq(memberMemberships.id, activeMembership.id), eq(memberMemberships.gymId, gymId)))
     }
 
-    const [promoted] = await tx.update(classReservations).set({ status: 'booked' })
+    const [promoted] = await tx.update(classReservations).set({ status: 'booked', creditsCharged: true, memberId: member.id })
       .where(and(eq(classReservations.id, reservation.id), eq(classReservations.gymId, gymId), eq(classReservations.status, 'waitlist'))).returning()
     await tx.insert(gymAuditLogs).values({
       id: randomUUID(), gymId, actorUserId: userId, action: 'class.waitlist_promoted', entityType: 'class_reservation', entityId: reservation.id,
-      metadata: { sessionId: session.id, creditsCharged: reservation.memberId ? 1 : 0 },
+      metadata: { sessionId: session.id, memberId: member.id, creditsCharged: 1 },
     })
     return {
       outcome: 'promoted' as const,
       reservationId: promoted.id,
       memberName: promoted.memberName,
-      creditsRemaining: reservation.memberId ? creditsRemaining(creditsAllowed, creditsUsed + 1) : null,
+      creditsRemaining: creditsRemaining(charge.creditsAllowed, charge.creditsUsed),
     }
   })
 

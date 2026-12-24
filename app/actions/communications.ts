@@ -73,14 +73,14 @@ export async function getCommunicationData() {
 
   const [members, assignments, recentCheckins, sessions] = await Promise.all([
     db.select({ id: gymMembers.id, name: gymMembers.name, phone: gymMembers.phone, birthDate: gymMembers.birthDate, status: gymMembers.status })
-      .from(gymMembers).where(eq(gymMembers.gymId, gymId)).limit(1000),
+      .from(gymMembers).where(eq(gymMembers.gymId, gymId)),
     db.select({ id: memberMemberships.id, memberId: memberMemberships.memberId, memberName: memberMemberships.memberName, endsOn: memberMemberships.endsOn, startsOn: memberMemberships.startsOn, status: memberMemberships.status, planName: membershipPlans.name })
       .from(memberMemberships)
       .leftJoin(membershipPlans, and(eq(membershipPlans.id, memberMemberships.planId), eq(membershipPlans.gymId, gymId)))
       .where(eq(memberMemberships.gymId, gymId))
-      .orderBy(desc(memberMemberships.endsOn)).limit(5000),
+      .orderBy(desc(memberMemberships.endsOn)),
     db.select({ membershipId: checkinRecords.membershipId, checkedAt: checkinRecords.checkedAt })
-      .from(checkinRecords).where(and(eq(checkinRecords.gymId, gymId), gte(checkinRecords.localDate, cutoff))).orderBy(desc(checkinRecords.checkedAt)).limit(5000),
+      .from(checkinRecords).where(and(eq(checkinRecords.gymId, gymId), gte(checkinRecords.localDate, cutoff))).orderBy(desc(checkinRecords.checkedAt)),
     db.select().from(classSessions).where(and(eq(classSessions.gymId, gymId), gte(classSessions.startsAt, now), lte(classSessions.startsAt, inOneDay))).orderBy(asc(classSessions.startsAt)).limit(100),
   ])
 
@@ -151,11 +151,11 @@ export async function getCommunicationData() {
 
   const reservations = sessions.length ? await db.select().from(classReservations)
     .where(and(eq(classReservations.gymId, gymId), inArray(classReservations.sessionId, sessions.map(session => session.id)), eq(classReservations.status, 'booked')))
-    .orderBy(asc(classReservations.createdAt)).limit(1000) : []
+    .orderBy(asc(classReservations.createdAt)) : []
   const sessionsById = new Map(sessions.map(session => [session.id, session]))
   const classReminders = reservations.map(reservation => {
     const session = sessionsById.get(reservation.sessionId)
-    const member = byName.get(normalizeName(reservation.memberName))
+    const member = resolveMember(reservation)
     return session && member && member.status === 'active' ? {
       id: reservation.id,
       memberName: member.name,

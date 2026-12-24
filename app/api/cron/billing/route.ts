@@ -1,3 +1,4 @@
+import { createHash, timingSafeEqual } from 'node:crypto'
 import { NextResponse } from 'next/server'
 import { sweepBillingSubscriptions } from '@/lib/billing-server'
 import { sweepOverduePayments } from '@/lib/payments-server'
@@ -19,7 +20,10 @@ async function run(request: Request) {
   }
   const authorization = request.headers.get('authorization') ?? ''
   const provided = authorization.startsWith('Bearer ') ? authorization.slice(7).trim() : ''
-  if (provided !== secret) {
+  // Se compara por hash para evitar fugas por longitud y ataques de tiempo.
+  const expected = createHash('sha256').update(secret).digest()
+  const actual = createHash('sha256').update(provided).digest()
+  if (!timingSafeEqual(expected, actual)) {
     return NextResponse.json({ error: 'unauthorized' }, { status: 401 })
   }
 

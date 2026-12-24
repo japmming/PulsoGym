@@ -1,6 +1,9 @@
 import { betterAuth } from 'better-auth'
 import { pool } from '@/lib/db'
 
+const isProduction = process.env.NODE_ENV === 'production' || process.env.PULSO_ENV === 'production'
+const requireEmailVerification = process.env.REQUIRE_EMAIL_VERIFICATION === 'true'
+
 export const auth = betterAuth({
   database: pool,
   baseURL:
@@ -10,15 +13,17 @@ export const auth = betterAuth({
       : process.env.VERCEL_URL
         ? `https://${process.env.VERCEL_URL}`
         : process.env.V0_RUNTIME_URL ??
-          (process.env.NODE_ENV === 'development'
+          (!isProduction && process.env.NODE_ENV === 'development'
             ? 'https://desarrollo-saas-gestion-gimnasios-3787a20a998103a8.v0.build'
             : undefined)),
   emailAndPassword: {
     enabled: true,
-    autoSignIn: true,
+    // Desactivada en desarrollo; se activa en producción con REQUIRE_EMAIL_VERIFICATION=true.
+    autoSignIn: !requireEmailVerification,
+    requireEmailVerification,
   },
   trustedOrigins: [
-    ...(process.env.NODE_ENV === 'development'
+    ...(!isProduction && process.env.NODE_ENV === 'development'
       ? [
           'http://localhost:3000',
           ...(process.env.V0_RUNTIME_URL
@@ -29,7 +34,7 @@ export const auth = betterAuth({
           ...(process.env.V0_SANDBOX_URL ? [process.env.V0_SANDBOX_URL] : []),
         ]
       : []),
-    ...(process.env.NODE_ENV === 'production'
+    ...(process.env.NODE_ENV === 'production' || isProduction
       ? [
           ...(process.env.VERCEL_URL ? [`https://${process.env.VERCEL_URL}`] : []),
           ...(process.env.VERCEL_PROJECT_PRODUCTION_URL
@@ -37,12 +42,13 @@ export const auth = betterAuth({
             : []),
         ]
       : []),
+    ...(process.env.BETTER_AUTH_URL ? [process.env.BETTER_AUTH_URL] : []),
   ],
   session: {
     expiresIn: 60 * 60 * 24 * 7,
     updateAge: 60 * 60 * 24,
   },
-  ...(process.env.NODE_ENV === 'development'
+  ...(!isProduction && process.env.NODE_ENV === 'development'
     ? {
         advanced: {
           defaultCookieAttributes: {

@@ -119,6 +119,8 @@
   body { @apply bg-background text-foreground; margin: 0; font-family: Arial, Helvetica, sans-serif; }
   button, input { font: inherit; }
   button { cursor: pointer; }
+  :focus-visible { outline: 2px solid #5d8f2f; outline-offset: 2px; }
+  a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, [tabindex]:focus-visible { outline: 2px solid #5d8f2f; outline-offset: 2px; }
 }
 
 .dashboard-shell { min-height: 100vh; background: #f5f7f4; color: #202a32; font-family: Arial, Helvetica, sans-serif; font-size: 13px; }
@@ -291,7 +293,7 @@ h1 span { color: #7b9d48; }
 .checkin-copy { margin: 8px 0 14px; color: #85908a; font-size: 10px; line-height: 1.5; }
 .search-box { display: flex; height: 40px; align-items: center; gap: 8px; border: 1px solid #dfe6d9; border-radius: 8px; padding: 0 9px; background: white; color: #89948b; }
 .search-box:focus-within { border-color: #a3c970; box-shadow: 0 0 0 3px #dff0cc66; }
-.search-box input { min-width: 0; flex: 1; border: 0; outline: 0; background: transparent; color: #334039; font-size: 10px; }
+.search-box input { min-width: 0; flex: 1; border: 0; background: transparent; color: #334039; font-size: 10px; }
 .search-box input::placeholder { color: #a4aca6; }
 .search-box kbd { border: 1px solid #ecefe9; border-radius: 4px; padding: 3px 4px; color: #9da59f; font-size: 8px; }
 .search-results { position: absolute; z-index: 5; top: 151px; right: 18px; left: 18px; overflow: hidden; border: 1px solid #e5e9e1; border-radius: 9px; background: white; box-shadow: 0 10px 30px #1d2b281f; }
@@ -334,7 +336,7 @@ h1 span { color: #7b9d48; }
 .member-directory { overflow: hidden; }
 .member-directory-tools { display: flex; align-items: center; justify-content: space-between; gap: 14px; border-bottom: 1px solid #edf0ec; padding: 16px; }
 .directory-search { display: flex; max-width: 410px; height: 38px; flex: 1; align-items: center; gap: 8px; border: 1px solid #e6ebe3; border-radius: 7px; padding: 0 10px; color: #89948b; }
-.directory-search input { width: 100%; border: 0; outline: 0; background: transparent; color: #3b464b; font-size: 10px; }
+.directory-search input { width: 100%; border: 0; background: transparent; color: #3b464b; font-size: 10px; }
 .member-filters { display: flex; gap: 4px; border-radius: 8px; padding: 3px; background: #f4f6f1; }
 .member-filters button { border: 0; border-radius: 6px; padding: 7px 10px; background: transparent; color: #7d8781; font-size: 10px; }
 .member-filters .member-filter-active { background: white; color: #45533d; box-shadow: 0 1px 4px #26371b12; font-weight: 600; }
@@ -377,7 +379,7 @@ h1 span { color: #7b9d48; }
 .class-list-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 14px; border-bottom: 1px solid #edf0eb; padding-bottom: 13px; }
 .class-list-toolbar h3 { margin: 0 0 5px; color: #46524b; font-size: 12px; font-weight: 650; }.class-list-toolbar > div > span { color: #98a19b; font-size: 9px; }
 .class-search { display: flex; width: min(260px,48%); height: 34px; align-items: center; gap: 7px; border: 1px solid #e7ece4; border-radius: 7px; padding: 0 9px; color: #929b94; }
-.class-search:focus-within { border-color: #a3c970; box-shadow: 0 0 0 3px #dff0cc66; }.class-search input { width: 100%; border: 0; outline: 0; background: transparent; color: #3b464b; font-size: 9px; }
+.class-search:focus-within { border-color: #a3c970; box-shadow: 0 0 0 3px #dff0cc66; }.class-search input { width: 100%; border: 0; background: transparent; color: #3b464b; font-size: 9px; }
 .schedule-session { display: grid; grid-template-columns: 62px 38px minmax(130px,1fr) 112px 90px; align-items: center; gap: 13px; border-bottom: 1px solid #f0f2ef; padding: 15px 5px; transition: background .15s; }
 .schedule-session:hover,.schedule-session-selected { background: #fbfdf8; }.schedule-session-selected { box-shadow: inset 3px 0 #bde27c; }
 .schedule-time { display: flex; flex-direction: column; gap: 5px; }.schedule-time strong { color: #3b4842; font-size: 12px; font-weight: 650; }.schedule-time span { color: #9aa39c; font-size: 8px; }
@@ -436,8 +438,8 @@ h1 span { color: #7b9d48; }
 .collection-divider { margin: 14px 0; border-top: 1px solid #e9eee3; }.collection-foot { display: flex; align-items: center; gap: 7px; color: #7e8b81; font-size: 9px; }.collection-ok-dot,.collection-warning-dot { width: 7px; height: 7px; border-radius: 50%; background: #84b14c; }.collection-warning-dot { background: #d38a5f; }
 .payment-ledger { overflow: hidden; }.payment-ledger-heading { display: flex; align-items: end; justify-content: space-between; gap: 14px; padding: 18px 18px 15px; }
 .ledger-controls { display: flex; align-items: center; gap: 8px; }.ledger-search,.ledger-status { display: flex; height: 34px; align-items: center; gap: 7px; border: 1px solid #e7ece4; border-radius: 7px; padding: 0 9px; color: #929b94; }
-.ledger-search input { width: 140px; border: 0; outline: 0; background: transparent; color: #3b464b; font-size: 9px; }.ledger-search input::placeholder { color: #a1aaa3; }
-.ledger-status { position: relative; }.ledger-status select { appearance: none; border: 0; outline: 0; padding-right: 13px; background: transparent; color: #69766f; font-size: 9px; }.ledger-status > svg { position: absolute; right: 8px; pointer-events: none; }
+.ledger-search input { width: 140px; border: 0; background: transparent; color: #3b464b; font-size: 9px; }.ledger-search input::placeholder { color: #a1aaa3; }
+.ledger-status { position: relative; }.ledger-status select { appearance: none; border: 0; padding-right: 13px; background: transparent; color: #69766f; font-size: 9px; }.ledger-status > svg { position: absolute; right: 8px; pointer-events: none; }
 .payment-table-wrap { overflow-x: auto; }.payment-table-head,.payment-row { display: grid; min-width: 900px; grid-template-columns: minmax(180px,1.6fr) minmax(84px,.8fr) minmax(90px,.85fr) minmax(90px,.85fr) minmax(100px,.9fr) minmax(176px,1.1fr); align-items: center; gap: 12px; padding: 0 18px; }
 .payment-table-head { height: 37px; border-top: 1px solid #f0f2ef; border-bottom: 1px solid #edf0ec; color: #9ba39e; font-size: 8px; font-weight: 650; letter-spacing: .55px; }
 .payment-row { min-height: 65px; border-bottom: 1px solid #f1f3f0; color: #77827b; font-size: 9px; }.payment-row:last-child { border-bottom: 0; }
@@ -635,7 +637,7 @@ h1 span { color: #7b9d48; }
 .command-dialog { display: flex; width: min(100%, 565px); max-height: min(72vh, 620px); flex-direction: column; overflow: hidden; border: 1px solid #e3e9df; border-radius: 15px; background: #fff; box-shadow: 0 26px 90px rgb(22 34 26 / 28%); animation: command-in .14s ease-out; }
 @keyframes command-in { from { opacity: 0; transform: translateY(-6px) scale(.99); } to { opacity: 1; transform: translateY(0) scale(1); } }
 .command-search { display: flex; align-items: center; gap: 9px; border-bottom: 1px solid #edf0eb; padding: 14px 16px; color: #7d8b80; }
-.command-search input { min-width: 0; flex: 1; border: 0; outline: 0; background: transparent; color: #2f3b34; font-size: 12px; }
+.command-search input { min-width: 0; flex: 1; border: 0; background: transparent; color: #2f3b34; font-size: 12px; }
 .command-search input::placeholder { color: #a3aba5; }
 .command-search kbd { border: 1px solid #e8ece5; border-radius: 5px; padding: 3px 5px; background: #fafcf8; color: #9aa39d; font-size: 8px; }
 .command-results { overflow-y: auto; padding: 7px; }
@@ -1507,4 +1509,179 @@ button.portal-quick:hover { border-color: #d7e2cc; background: #fbfcf8; }
   .pagination-bar { padding: 12px 14px; }
   .pagination-info, .pagination-page { font-size: 11px; }
   .pagination-actions { gap: 6px; }
+}
+
+/* Accesibilidad: foco visible, tipografía legible y contraste mínimo */
+button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible,
+[tabindex]:focus-visible { outline: 2px solid #4e7f24; outline-offset: 2px; }
+.dashboard-shell small, .dashboard-shell kbd,
+.dashboard-shell .eyebrow, .dashboard-shell .nav-caption, .dashboard-shell .notification-subtitle,
+.dashboard-shell .notification-tab, .dashboard-shell .notification-item-copy small,
+.dashboard-shell .notification-item-copy em, .dashboard-shell .notification-empty small,
+.dashboard-shell .notification-footer button, .dashboard-shell .kpi-top, .dashboard-shell .kpi-bottom,
+.dashboard-shell .kpi-change, .dashboard-shell .kpi-urgent, .dashboard-shell .section-head p,
+.dashboard-shell .period-select, .dashboard-shell .chart-summary > span:last-child,
+.dashboard-shell .chart-legend, .dashboard-shell .chart-ylabels, .dashboard-shell .bar-label,
+.dashboard-shell .class-time, .dashboard-shell .class-info small, .dashboard-shell .class-tag,
+.dashboard-shell .class-capacity small, .dashboard-shell .class-live, .dashboard-shell .renewal-date,
+.dashboard-shell .checkin-copy, .dashboard-shell .search-box input, .dashboard-shell .search-box kbd,
+.dashboard-shell .search-result small, .dashboard-shell .mini-active, .dashboard-shell .mini-expired,
+.dashboard-shell .checkin-submit, .dashboard-shell .checkin-divider, .dashboard-shell .recent-name small,
+.dashboard-shell .member-table-head, .dashboard-shell .member-table-row, .dashboard-shell .directory-head,
+.dashboard-shell .directory-member small, .dashboard-shell .directory-action, .dashboard-shell .member-detail small,
+.dashboard-shell .directory-footer, .dashboard-shell .class-reserve-form > label,
+.dashboard-shell .class-list-toolbar > div > span, .dashboard-shell .class-search input,
+.dashboard-shell .schedule-time span, .dashboard-shell .schedule-session-info > span,
+.dashboard-shell .schedule-tag, .dashboard-shell .schedule-capacity small,
+.dashboard-shell .schedule-manage, .dashboard-shell .schedule-footer, .dashboard-shell .roster-heading,
+.dashboard-shell .attendance-button, .dashboard-shell .waitlist-promote, .dashboard-shell .payment-export-button,
+.dashboard-shell .payment-stat-label, .dashboard-shell .payment-stat > small,
+.dashboard-shell .payment-form label, .dashboard-shell .payment-form-footer > span,
+.dashboard-shell .payment-table-head, .dashboard-shell .payment-row,
+.dashboard-shell .ledger-search input, .dashboard-shell .ledger-status select,
+.dashboard-shell .revenue-bar-value, .dashboard-shell .revenue-month-label,
+.dashboard-shell .collection-card > p, .dashboard-shell .collection-total span,
+.dashboard-shell .collection-foot, .dashboard-shell .cash-history-row > span:first-child small,
+.dashboard-shell .pagination-info, .dashboard-shell .pagination-page { font-size: 11px; }
+.dashboard-shell .nav-caption, .dashboard-shell .notification-subtitle, .dashboard-shell .kpi-top,
+.dashboard-shell .kpi-bottom, .dashboard-shell .section-head p, .dashboard-shell .chart-ylabels,
+.dashboard-shell .bar-label, .dashboard-shell .chart-legend, .dashboard-shell .class-time,
+.dashboard-shell .class-info small, .dashboard-shell .class-capacity small, .dashboard-shell .renewal-date,
+.dashboard-shell .checkin-copy, .dashboard-shell .search-box input::placeholder,
+.dashboard-shell .directory-head, .dashboard-shell .directory-member small,
+.dashboard-shell .payment-table-head, .dashboard-shell .payment-row, .dashboard-shell .collection-card > p,
+.dashboard-shell .chart-summary > span:last-child, .dashboard-shell .schedule-footer,
+.dashboard-shell .member-table-head, .dashboard-shell .directory-footer,
+.dashboard-shell .notification-item-copy small, .dashboard-shell .pagination-info,
+.dashboard-shell .pagination-page, .dashboard-shell .revenue-bar-value,
+.dashboard-shell .revenue-month-label, .dashboard-shell .collection-total span { color: #57625c; }
+.dashboard-shell .search-result strong, .dashboard-shell .recent-name strong,
+.dashboard-shell .directory-member strong, .dashboard-shell .class-info strong,
+.dashboard-shell .schedule-session-info > strong { color: #2e3a33; }
+
+/* Tablas adaptativas: en móvil cada fila se convierte en tarjeta con etiquetas */
+.checkin-search-wrap { position: relative; min-width: 0; }
+.checkin-search-wrap .search-results { top: calc(100% + 6px); right: 0; left: 0; }
+@media (max-width: 700px) {
+  .directory-head, .payment-table-head, .cash-history-head, .inventory-table-head,
+  .inventory-sales-head, .billing-invoice-head { display: none; }
+  .directory-row, .payment-row, .cash-history-row, .inventory-table-row,
+  .inventory-sales-row, .billing-invoice-row {
+    display: block; min-width: 0; padding: 12px 14px; border-bottom: 1px solid #e7ece3;
+  }
+  .directory-row > *, .payment-row > *, .cash-history-row > *, .inventory-table-row > *,
+  .inventory-sales-row > *, .billing-invoice-row > * {
+    display: flex; min-height: 34px; align-items: center; justify-content: space-between;
+    gap: 12px; padding: 5px 0; text-align: right; font-size: 12px;
+  }
+  .directory-row > *::before, .payment-row > *::before, .cash-history-row > *::before,
+  .inventory-table-row > *::before, .inventory-sales-row > *::before, .billing-invoice-row > *::before {
+    content: attr(data-label); flex: 0 0 auto; color: #57625c; font-size: 10px;
+    font-weight: 700; letter-spacing: .4px; text-align: left; text-transform: uppercase;
+  }
+  .directory-row > .directory-member, .payment-row > .payment-person,
+  .inventory-table-row > .inventory-name-cell, .inventory-sales-row > .inventory-sale-items {
+    justify-content: flex-end;
+  }
+  .directory-row > .directory-member > span:first-child,
+  .payment-row > .payment-person > span:last-child,
+  .inventory-table-row > .inventory-name-cell > span:last-child,
+  .inventory-sales-row > .inventory-sale-items { flex: 1; }
+  .payment-row-actions, .inventory-row-actions, .cash-history-actions, .billing-invoice-actions {
+    flex-wrap: wrap; justify-content: flex-end;
+  }
+
+  /* Objetivos táctiles de al menos 44px en móvil */
+  button, a.button, .icon-button, .payment-action, .directory-action, .nav-link,
+  .filter-button, .pagination-button, .schedule-manage, .attendance-button,
+  .waitlist-promote, .cash-receipt-link, select, .period-select, .ledger-status select,
+  .table-sort select, .pagination-size select, .search-box, .ledger-search, .class-search {
+    min-height: 44px;
+  }
+  button, .icon-button, .pagination-button, .nav-link kbd { min-width: 44px; }
+  input:not([type='checkbox']):not([type='radio']), textarea { min-height: 44px; }
+  .directory-member { width: 100%; }
+  .brand { min-height: 44px; }
+}
+
+.confirm-dialog-backdrop { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 16px; background: rgb(22 32 28 / 55%); }
+.confirm-dialog { width: min(420px, 100%); border: 1px solid #e4e8df; border-radius: 16px; padding: 22px; background: #fff; box-shadow: 0 20px 50px rgb(20 30 25 / 22%); }
+.confirm-dialog h2 { margin: 0 0 8px; font-size: 18px; font-weight: 700; color: #27332c; }
+.confirm-dialog p { margin: 0; font-size: 13px; line-height: 1.55; color: #57625c; }
+.confirm-dialog-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px; flex-wrap: wrap; }
+.confirm-dialog-actions button { min-height: 44px; padding: 0 16px; }
+
+/* Ajustes de tableta: evita que la barra superior y los filtros se desborden */
+@media (max-width: 960px) and (min-width: 701px) {
+  .topbar-date, .top-help, .topbar-divider, .topbar-user-name { display: none; }
+  .topbar-right { min-width: 0; }
+  .payment-ledger-heading { flex-wrap: wrap; gap: 10px; }
+  .ledger-controls { flex-wrap: wrap; width: 100%; }
+}
+
+/* Tabla de socios recientes en tarjetas en móvil */
+@media (max-width: 700px) {
+  .member-table-head { display: none; }
+  .member-table-row {
+    display: block; min-width: 0; min-height: 0; padding: 10px 0;
+    border-bottom: 1px solid #e7ece3;
+  }
+  .member-table-row > * {
+    display: flex; min-height: 30px; align-items: center; justify-content: space-between;
+    gap: 10px; font-size: 11px; text-align: right;
+  }
+  .member-table-row > *::before {
+    content: attr(data-label); flex: 0 0 auto; color: #57625c;
+    font-size: 11px; font-weight: 700; letter-spacing: .3px; text-align: left; text-transform: uppercase;
+  }
+  .member-table-row > .member-name-cell { width: 100%; }
+  .member-table-row > .member-name-cell > span:first-child { flex: 0 0 auto; }
+  .member-table-row > .member-name-cell > strong { margin-left: auto; }
+
+  /* Piso de legibilidad de 11px y objetivos táctiles de 44px */
+  .dashboard-shell :is(
+    .member-stat span, .member-stat small, .member-name-cell strong, .recent-name strong,
+    .recent-name small, .member-avatar, .avatar-small, .inventory-alert, .inventory-alert small,
+    .inventory-alert button, .inventory-stock-badge, .inventory-product-meta,
+    .inventory-product-meta small, .inventory-product-meta strong, .billing-plan-chip,
+    .billing-invoice-count, .billing-invoice-muted, .billing-footnote, .gym-profile-note,
+    .directory-member small, .payment-stat-label, .payment-stat > small, .chart-legend,
+    .revenue-bar-value, .revenue-month-label, .kpi-top, .kpi-bottom, .dashboard-footer,
+    .notification-item-copy small, .cash-history-row > span:first-child small,
+    .communication-tab, .communication-person small, .audience-count, .schedule-session-info > span,
+    .member-pass-trigger, .checkin-divider, .checkin-divider button, .checkin-active-count,
+    .member-table-head, .member-table-row, .member-plan, .member-date, .filter-button,
+    .payment-row-muted, .payment-ledger-footer, .payment-date, .payment-method-name,
+    .cash-empty-inline, .inventory-field-label, .inventory-cart-total span,
+    .inventory-cart-total small, .class-week-day span,
+    .class-week-controls button, .team-role, .team-row-main small, .topbar-search span,
+    .topbar-search kbd
+  ) { font-size: 11px; }
+  .dashboard-shell :is(.view-schedule, .member-list-link, .renewal-action, .view-renewals,
+    .footer-add, .billing-invoice-actions a, .notification-item-copy button, .add-member-button,
+    .payment-export-button, .gym-form-actions button, .gym-profile-submit,
+    .cash-range-switch button) {
+    min-width: 44px; min-height: 44px;
+  }
+  .view-schedule, .member-list-link, .renewal-action, .view-renewals {
+    display: inline-flex; align-items: center;
+  }
+  .topbar { padding-right: 10px; padding-left: 10px; }
+  .topbar-search span, .topbar-search kbd, .topbar-date { display: none; }
+  .ledger-search { flex: 1 1 140px; min-width: 140px; }
+  .ledger-status { flex: 0 1 140px; }
+}
+
+@media (max-width: 960px) and (min-width: 701px) {
+  .dashboard-shell :is(.nav-link, .brand, .topbar-search, .icon-button, .topbar-profile,
+    .pagination-button, .table-sort-direction, .view-schedule, .member-list-link,
+    .renewal-action, .billing-invoice-actions a, .notification-item-copy button) {
+    min-width: 44px; min-height: 44px;
+  }
+  .dashboard-shell :is(.topbar-search span, .topbar-search kbd, .member-avatar,
+    .avatar-small, .directory-member small, .payment-date, .payment-method-name,
+    .payment-row-muted, .class-week-day span, .gym-profile-note, .audience-count,
+    .communication-person, .team-role, .member-stat span, .member-stat small) {
+    font-size: 11px;
+  }
 }

@@ -201,8 +201,10 @@ export default function PaymentManagement({ initialTable, stats, members, plans,
       setNotice(updated.membershipId
         ? 'Cobro anulado. La membresía asociada también fue cancelada para retirar el acceso.'
         : 'Cobro anulado. El historial se conserva para auditoría.')
-    } catch {
-      setError('No pudimos anular el cobro. Inténtalo nuevamente.')
+    } catch (caught) {
+      setError(caught instanceof Error && caught.message
+        ? caught.message
+        : 'No pudimos anular el cobro. Inténtalo nuevamente.')
     } finally {
       setIsSaving(false)
     }
@@ -327,12 +329,12 @@ export default function PaymentManagement({ initialTable, stats, members, plans,
           return (
             <div className="payment-ledger-item" key={payment.id}>
               <article className="payment-row">
-                <div className="payment-person"><span className={`payment-method-icon method-${payment.method}`}><Icon size={16} /></span><span><strong>{payment.memberName}</strong><small>{payment.description}{payment.planId ? ` · ${payment.membershipId ? 'Renovación activada' : 'Renovación pendiente'}` : ''} · {payment.reference}{payment.voidReason ? ` · ${payment.voidReason}` : ''}</small>{partial && <small className="payment-partial-note">Abonado {soles.format(payment.amountPaid)} · Saldo {soles.format(payment.balance)}</small>}</span></div>
-                <span className="payment-date">{formatDate(payment.voidedAt ?? payment.paidAt ?? payment.dueDate ?? payment.createdAt)}</span>
-                <span className="payment-method-name">{methodLabels[payment.method]}</span>
-                <span className={`payment-status status-${payment.status}`}><i />{statusLabels[payment.status]}</span>
-                <span className="payment-amount"><strong>{soles.format(payment.amount)}</strong>{partial && <small>Saldo {soles.format(payment.balance)}</small>}</span>
-                <span className="payment-row-actions">
+                <div className="payment-person" data-label="Socio"><span className={`payment-method-icon method-${payment.method}`}><Icon size={16} /></span><span><strong>{payment.memberName}</strong><small>{payment.description}{payment.planId ? ` · ${payment.membershipId ? 'Renovación activada' : 'Renovación pendiente'}` : ''} · {payment.reference}{payment.voidReason ? ` · ${payment.voidReason}` : ''}</small>{partial && <small className="payment-partial-note">Abonado {soles.format(payment.amountPaid)} · Saldo {soles.format(payment.balance)}</small>}</span></div>
+                <span className="payment-date" data-label="Fecha">{formatDate(payment.voidedAt ?? payment.paidAt ?? payment.dueDate ?? payment.createdAt)}</span>
+                <span className="payment-method-name" data-label="Método">{methodLabels[payment.method]}</span>
+                <span className={`payment-status status-${payment.status}`} data-label="Estado"><i />{statusLabels[payment.status]}</span>
+                <span className="payment-amount" data-label="Monto"><strong>{soles.format(payment.amount)}</strong>{partial && <small>Saldo {soles.format(payment.balance)}</small>}</span>
+                <span className="payment-row-actions" data-label="Acciones">
                   {canManage && open && (
                     <>
                       <button type="button" className="collect-button" disabled={collectingId === payment.id || isSaving} onClick={() => void collectPayment(payment)}><Check size={13} />{collectingId === payment.id ? 'Guardando…' : partial ? 'Cobrar saldo' : 'Cobrar'}</button>

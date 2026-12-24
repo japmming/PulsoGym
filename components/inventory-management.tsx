@@ -606,13 +606,13 @@ export default function InventoryManagement({ overview, initialReport, initialCa
                   const state = stockState(product.stock, product.minStock)
                   return (
                     <div className="inventory-table-row" key={product.id}>
-                      <div className="inventory-name-cell"><span className={`inventory-product-icon stock-${state}`}><Package size={15} /></span><span><strong>{product.name}</strong><small>{product.sku ? `${product.sku} · ` : ''}{product.category}</small></span></div>
-                      <span>{money(product.price)}</span>
-                      <span>{money(product.cost)}</span>
-                      <span className="inventory-margin">{profitMargin(product.price, product.cost)}%</span>
-                      <span className="inventory-stock-cell"><span className={`inventory-stock-badge stock-${state}`}>{stockLabels[state]}</span><small>{product.stock} u. · mín. {product.minStock}</small></span>
-                      <span className={`inventory-active ${product.isActive ? 'is-active' : 'is-archived'}`}>{product.isActive ? 'Activo' : 'Archivado'}</span>
-                      <span className="inventory-row-actions">
+                      <div className="inventory-name-cell" data-label="Producto"><span className={`inventory-product-icon stock-${state}`}><Package size={15} /></span><span><strong>{product.name}</strong><small>{product.sku ? `${product.sku} · ` : ''}{product.category}</small></span></div>
+                      <span data-label="Precio">{money(product.price)}</span>
+                      <span data-label="Costo">{money(product.cost)}</span>
+                      <span className="inventory-margin" data-label="Margen">{profitMargin(product.price, product.cost)}%</span>
+                      <span className="inventory-stock-cell" data-label="Stock"><span className={`inventory-stock-badge stock-${state}`}>{stockLabels[state]}</span><small>{product.stock} u. · mín. {product.minStock}</small></span>
+                      <span className={`inventory-active ${product.isActive ? 'is-active' : 'is-archived'}`} data-label="Estado">{product.isActive ? 'Activo' : 'Archivado'}</span>
+                      <span className="inventory-row-actions" data-label="Acciones">
                         {canManage && <button type="button" className="payment-action" onClick={() => openEdit(product)}><Pencil size={12} />Editar</button>}
                         {canManage && <button type="button" className={product.isActive ? 'payment-action payment-action-danger' : 'payment-action'} disabled={busy} onClick={() => void toggleProduct(product)}>{product.isActive ? <><PackageX size={12} />Archivar</> : <><RotateCcw size={12} />Reactivar</>}</button>}
                       </span>
@@ -701,12 +701,12 @@ export default function InventoryManagement({ overview, initialReport, initialCa
                   const units = sale.items.reduce((total, item) => total + item.quantity, 0)
                   return (
                     <div className="inventory-sales-row" key={sale.id}>
-                      <span className="inventory-sale-date">{formatDateTime(sale.createdAt)}</span>
-                      <span className="inventory-sale-items"><strong>{sale.items.map(item => `${item.quantity}× ${item.name}`).join(', ') || 'Sin detalle'}</strong><small>{sale.memberName ? `Socio: ${sale.memberName} · ` : ''}{units} {units === 1 ? 'unidad' : 'unidades'}{sale.voidReason ? ` · ${sale.voidReason}` : ''}</small></span>
-                      <span className="inventory-sale-method"><span className={`payment-method-icon method-${sale.method}`}><Icon size={13} /></span>{methodLabels[sale.method]}</span>
-                      <span className={`payment-status ${sale.voidedAt ? 'status-voided' : 'status-paid'}`}><i />{sale.voidedAt ? 'Anulada' : 'Completada'}</span>
-                      <span className="payment-amount"><strong>{money(sale.total)}</strong><small>Utilidad {money(sale.profit)}</small></span>
-                      <span className="payment-row-actions">
+                      <span className="inventory-sale-date" data-label="Fecha">{formatDateTime(sale.createdAt)}</span>
+                      <span className="inventory-sale-items" data-label="Productos"><strong>{sale.items.map(item => `${item.quantity}× ${item.name}`).join(', ') || 'Sin detalle'}</strong><small>{sale.memberName ? `Socio: ${sale.memberName} · ` : ''}{units} {units === 1 ? 'unidad' : 'unidades'}{sale.voidReason ? ` · ${sale.voidReason}` : ''}</small></span>
+                      <span className="inventory-sale-method" data-label="Método"><span className={`payment-method-icon method-${sale.method}`}><Icon size={13} /></span>{methodLabels[sale.method]}</span>
+                      <span className={`payment-status ${sale.voidedAt ? 'status-voided' : 'status-paid'}`} data-label="Estado"><i />{sale.voidedAt ? 'Anulada' : 'Completada'}</span>
+                      <span className="payment-amount" data-label="Importe"><strong>{money(sale.total)}</strong><small>Utilidad {money(sale.profit)}</small></span>
+                      <span className="payment-row-actions" data-label="Acciones">
                         {canManage && !sale.voidedAt ? <button type="button" className="payment-action payment-action-danger" disabled={busy} onClick={() => { setVoidTarget(sale); setVoidReason('') }}><X size={12} />Anular</button> : <span className="payment-row-muted">Sin acciones</span>}
                       </span>
                     </div>

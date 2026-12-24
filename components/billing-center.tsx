@@ -29,6 +29,7 @@ import {
 import Pagination, { TableSort, type SortOption } from '@/components/pagination'
 import { usePagedTable } from '@/components/use-paged-table'
 import type { TableResult } from '@/lib/pagination'
+import ConfirmDialog from '@/components/confirm-dialog'
 
 type CulqiToken = { id?: string }
 type CulqiError = { user_message?: string; merchant_message?: string; type?: string }
@@ -156,6 +157,7 @@ export default function BillingCenter({
 }) {
   const [overview, setOverview] = useState(initialOverview)
   const [busy, setBusy] = useState<string | null>(null)
+  const [pendingConfirm, setPendingConfirm] = useState<'cancel' | 'autorenew-off' | null>(null)
   const [error, setError] = useState(paymentReturn === 'fallido'
     ? 'El pago no se completó. Puedes intentarlo de nuevo o elegir otro medio de pago.'
     : '')
@@ -333,16 +335,23 @@ export default function BillingCenter({
     }
   }
 
-  async function cancelPlan() {
-    const confirmed = window.confirm('¿Cancelar tu suscripción? Se anularán las facturas pendientes y se bloquearán nuevas altas hasta que reactives un plan. Tus datos se conservan.')
-    if (!confirmed) return
-    return run('cancel', () => cancelBillingSubscription(), 'Suscripción cancelada. Puedes reactivarla cuando quieras.')
+  function cancelPlan() {
+    setPendingConfirm('cancel')
   }
 
   function stopAutoRenew() {
-    const confirmed = window.confirm('¿Desactivar el cobro automático? Tu plan seguirá activo hasta el final del período pagado y no se harán nuevos cargos.')
-    if (!confirmed) return
-    return run('autorenew-off', () => disableCulqiAutoRenew(), 'Cobro automático desactivado. No se harán nuevos cargos automáticos.')
+    setPendingConfirm('autorenew-off')
+  }
+
+  function confirmPendingAction() {
+    const action = pendingConfirm
+    setPendingConfirm(null)
+    if (action === 'cancel') {
+      return run('cancel', () => cancelBillingSubscription(), 'Suscripción cancelada. Puedes reactivarla cuando quieras.')
+    }
+    if (action === 'autorenew-off') {
+      return run('autorenew-off', () => disableCulqiAutoRenew(), 'Cobro automático desactivado. No se harán nuevos cargos automáticos.')
+    }
   }
 
   /** Abre el modal de Culqi en modo tarjeta para guardarla sin cobrar ahora. */
@@ -672,16 +681,16 @@ export default function BillingCenter({
         : <div className="billing-invoice-table">
             <div className="billing-invoice-head"><span>REFERENCIA</span><span>PLAN</span><span>PERÍODO</span><span>MONTO</span><span>ESTADO</span><span>ACCIÓN</span></div>
             {invoicePageData.items.map(invoice => <div key={invoice.id} className="billing-invoice-row">
-              <span className="billing-invoice-ref">
+              <span className="billing-invoice-ref" data-label="Referencia">
                 <strong>{invoice.reference}</strong>
                 <small>{formatDate(invoice.createdAt)}</small>
                 {invoice.provider && <small className="billing-invoice-provider">{providerLabel(invoice.provider)}{invoice.paymentMethod ? ` · ${paymentMethodLabel(invoice.paymentMethod)}` : ''}</small>}
               </span>
-              <span>{invoice.planName}</span>
-              <span className="billing-invoice-period">{formatPeriod(invoice.periodStart, invoice.periodEnd)}</span>
-              <span className="billing-invoice-amount">{formatPlanPrice(invoice.amount, invoice.currency)}</span>
-              <span className={`billing-invoice-status billing-invoice-${invoice.status}`}>{billingInvoiceStatusLabel(invoice.status)}</span>
-              <span className="billing-invoice-actions">
+              <span data-label="Plan">{invoice.planName}</span>
+              <span className="billing-invoice-period" data-label="Período">{formatPeriod(invoice.periodStart, invoice.periodEnd)}</span>
+              <span className="billing-invoice-amount" data-label="Monto">{formatPlanPrice(invoice.amount, invoice.currency)}</span>
+              <span className={`billing-invoice-status billing-invoice-${invoice.status}`} data-label="Estado">{billingInvoiceStatusLabel(invoice.status)}</span>
+              <span className="billing-invoice-actions" data-label="Acciones">
                 {invoice.status === 'pending' && <>
                   {overview.gatewayEnabled && <button type="button" className="billing-online-button" disabled={paying} onClick={payOnline}>{paying ? <LoaderCircle size={12} className="billing-spinner" /> : <ExternalLink size={12} />} {onlineLabel}</button>}
                   {overview.manualConfirmationEnabled && <button type="button" className="billing-pay-button" disabled={busy === `invoice-${invoice.id}`} onClick={() => payInvoice(invoice)}>{busy === `invoice-${invoice.id}` ? <LoaderCircle size={13} className="billing-spinner" /> : <Check size={13} />} Confirmar manual</button>}
@@ -697,5 +706,16 @@ export default function BillingCenter({
     </section>
 
     <p className="billing-footnote">Los importes se muestran en soles peruanos (PEN). Si necesitas una factura tributaria o tienes un problema con un cobro, contacta al soporte de Pulso.</p>
+    <ConfirmDialog
+      open={pendingConfirm !== null}
+      title={pendingConfirm === 'cancel' ? 'Cancelar suscripción' : 'Desactivar cobro automático'}
+      description={pendingConfirm === 'cancel'
+        ? 'Se anularán las facturas pendientes y se bloquearán nuevas altas hasta que reactives un plan. Tus datos se conservan.'
+        : 'Tu plan seguirá activo hasta el final del período pagado y no se harán nuevos cargos.'}
+      confirmLabel={pendingConfirm === 'cancel' ? 'Sí, cancelar suscripción' : 'Sí, desactivar'}
+      busy={busy === 'cancel' || busy === 'autorenew-off'}
+      onConfirm={confirmPendingAction}
+      onCancel={() => setPendingConfirm(null)}
+    />
   </div>
 }

@@ -62,19 +62,19 @@ function isUniqueViolation(error: unknown): boolean {
 async function loadGymMembers(): Promise<GymMemberRecord[]> {
   const { gymId } = await requireGymContext('members.view')
   const [profiles, assignments, checkins, profile, portalCodes, portalLinks] = await Promise.all([
-    db.select().from(gymMembers).where(eq(gymMembers.gymId, gymId)).orderBy(desc(gymMembers.createdAt)).limit(500),
+    db.select().from(gymMembers).where(eq(gymMembers.gymId, gymId)).orderBy(desc(gymMembers.createdAt)),
     db.select({ id: memberMemberships.id, memberId: memberMemberships.memberId, memberName: memberMemberships.memberName, planName: membershipPlans.name, startsOn: memberMemberships.startsOn, endsOn: memberMemberships.endsOn, status: memberMemberships.status })
       .from(memberMemberships)
       .leftJoin(membershipPlans, and(eq(membershipPlans.id, memberMemberships.planId), eq(membershipPlans.gymId, gymId)))
       .where(eq(memberMemberships.gymId, gymId))
-      .orderBy(desc(memberMemberships.createdAt)).limit(500),
+      .orderBy(desc(memberMemberships.createdAt)),
     db.select({ membershipId: checkinRecords.membershipId, checkedAt: checkinRecords.checkedAt, localDate: checkinRecords.localDate, memberName: checkinRecords.memberName })
-      .from(checkinRecords).where(eq(checkinRecords.gymId, gymId)).orderBy(desc(checkinRecords.checkedAt)).limit(500),
+      .from(checkinRecords).where(eq(checkinRecords.gymId, gymId)).orderBy(desc(checkinRecords.checkedAt)),
     db.select({ timezone: gymProfiles.timezone }).from(gymProfiles).where(eq(gymProfiles.id, gymId)).limit(1),
     db.select({ memberId: memberPortalCodes.memberId, expiresAt: memberPortalCodes.expiresAt, usedAt: memberPortalCodes.usedAt })
       .from(memberPortalCodes)
       .where(and(eq(memberPortalCodes.gymId, gymId), isNull(memberPortalCodes.revokedAt), isNull(memberPortalCodes.usedAt)))
-      .orderBy(desc(memberPortalCodes.createdAt)).limit(1000),
+      .orderBy(desc(memberPortalCodes.createdAt)),
     db.select({ memberId: memberPortalLinks.memberId }).from(memberPortalLinks)
       .where(and(eq(memberPortalLinks.gymId, gymId), isNull(memberPortalLinks.revokedAt))),
   ])

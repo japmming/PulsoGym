@@ -73,6 +73,11 @@ export async function saveGymProfile(input: {
 
   if (name.length < 2 || name.length > 100) return { error: 'El nombre debe tener entre 2 y 100 caracteres.' }
   if (!currencies.has(currency)) return { error: 'Selecciona una moneda válida.' }
+  try {
+    new Intl.DateTimeFormat('en-CA', { timeZone: timezone })
+  } catch {
+    return { error: 'Selecciona una zona horaria válida.' }
+  }
   if (timezone.length > 80 || !timezone.includes('/')) return { error: 'Selecciona una zona horaria válida.' }
   if (phone.length > 40 || address.length > 180 || weekdays.length > 60 || weekends.length > 60) {
     return { error: 'Revisa los límites de longitud de los campos.' }

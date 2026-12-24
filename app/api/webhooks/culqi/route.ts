@@ -100,10 +100,14 @@ async function handleSubscriptionEvent(type: string, body: CulqiEvent) {
   let snapshot: CulqiSubscription | null = null
   try {
     snapshot = await fetchCulqiSubscription(subscriptionId)
-  } catch {
-    // El webhook puede adelantarse a la creación; se usa el cuerpo si ya trae
-    // el detalle completo.
-    if (fallback?.id === subscriptionId) snapshot = fallback
+  } catch (error) {
+    // Sin recurso oficial no se actualiza estado local: se pide reintento.
+    log('error', 'billing.culqi_subscription_fetch_failed', {
+      type,
+      subscriptionId,
+      message: error instanceof Error ? error.message : String(error),
+    })
+    return NextResponse.json({ error: 'subscription_unavailable' }, { status: 500 })
   }
 
   const local = await resolveLocalSubscription(subscriptionId, snapshot)
@@ -247,6 +251,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'not_configured' }, { status: 503 })
   }
 
+  const isProduction = process.env.NODE_ENV === 'production' || process.env.PULSO_ENV === 'production'
   if (culqiWebhookConfigured()) {
     const validAuth = verifyCulqiWebhookAuth({
       header: request.headers.get('authorization'),
@@ -257,6 +262,12 @@ export async function POST(request: Request) {
       console.error(JSON.stringify({ level: 'warn', event: 'billing.culqi_webhook_invalid_auth' }))
       return NextResponse.json({ error: 'invalid_auth' }, { status: 401 })
     }
+  } else if (isProduction) {
+    // En producción se exige autenticación fuerte; sin ella no se procesa nada.
+    console.error(JSON.stringify({ level: 'error', event: 'billing.culqi_webhook_auth_not_configured' }))
+    return NextResponse.json({ error: 'webhook_auth_not_configured' }, { status: 503 })
+  } else {
+    console.warn(JSON.stringify({ level: 'warn', event: 'billing.culqi_webhook_auth_not_configured', env: process.env.PULSO_ENV ?? process.env.NODE_ENV ?? 'unknown' }))
   }
 
   let body: CulqiEvent | null = null

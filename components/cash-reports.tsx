@@ -497,12 +497,12 @@ function SessionRow({ session, money, canEdit, onEdit }: { session: CashSessionR
   const difference = session.difference
   const state = difference === null ? 'pending' : cashDifferenceState(difference)
   return <div className="cash-history-row">
-    <span>{formatDay(session.businessDate)} <small>Turno {session.shiftNumber}</small></span>
-    <span className={`cash-status cash-status-${session.status}`}>{session.status === 'open' ? 'Abierta' : 'Cerrada'}</span>
-    <span>{money(session.expectedCash)}</span>
-    <span>{session.countedCash === null ? '—' : money(session.countedCash)}</span>
-    <span className={`cash-difference difference-${state}`}>{difference === null ? '—' : `${difference > 0 ? '+' : ''}${money(difference)}`}</span>
-    <span className="cash-history-actions"><a className="cash-receipt-link" href={`/api/finance/cash/${session.id}/receipt`} target="_blank" rel="noreferrer"><Receipt size={13} />Ver</a>{canEdit && <button type="button" className="payment-action" onClick={onEdit}>Corregir</button>}</span>
+    <span data-label="Turno">{formatDay(session.businessDate)} <small>Turno {session.shiftNumber}</small></span>
+    <span className={`cash-status cash-status-${session.status}`} data-label="Estado">{session.status === 'open' ? 'Abierta' : 'Cerrada'}</span>
+    <span data-label="Esperado">{money(session.expectedCash)}</span>
+    <span data-label="Contado">{session.countedCash === null ? '—' : money(session.countedCash)}</span>
+    <span className={`cash-difference difference-${state}`} data-label="Diferencia">{difference === null ? '—' : `${difference > 0 ? '+' : ''}${money(difference)}`}</span>
+    <span className="cash-history-actions" data-label="Comprobante"><a className="cash-receipt-link" href={`/api/finance/cash/${session.id}/receipt`} target="_blank" rel="noreferrer"><Receipt size={13} />Ver</a>{canEdit && <button type="button" className="payment-action" onClick={onEdit}>Corregir</button>}</span>
   </div>
 }
 

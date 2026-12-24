@@ -40,6 +40,7 @@ const statements = [
   `drop index if exists "cash_sessions_gym_date_idx"`,
   `alter table "cash_sessions" add column if not exists "shift_number" integer not null default 1`,
   `create unique index if not exists "cash_sessions_gym_date_shift_idx" on "cash_sessions" ("gymId", "businessDate", "shift_number")`,
+  `create unique index if not exists "cash_sessions_one_open_per_gym_idx" on "cash_sessions" ("gymId") where "status" = 'open'`,
   `create table if not exists "cash_checks" (
     "id" text primary key,
     "gymId" text not null,
@@ -54,6 +55,10 @@ const statements = [
   `create index if not exists "cash_checks_gym_session_idx" on "cash_checks" ("gymId", "sessionId", "createdAt")`,
   `alter table "gym_profiles" add column if not exists "cash_pin_hash" text`,
   `alter table "gym_profiles" add column if not exists "cash_pin_enabled" boolean not null default false`,
+  `alter table "class_reservations" add column if not exists "credits_charged" boolean not null default false`,
+  `create index if not exists "payments_gym_due_date_idx" on "payments" ("gymId", "dueDate")`,
+  `create index if not exists "product_sales_gym_voided_created_idx" on "product_sales" ("gymId", "voidedAt", "createdAt")`,
+  `create index if not exists "cash_expenses_gym_created_idx" on "cash_expenses" ("gymId", "createdAt")`,
 ]
 
 try {
