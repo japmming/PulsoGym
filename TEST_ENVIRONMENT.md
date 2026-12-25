@@ -24,9 +24,11 @@ Promoción: `feature/*` → `dev` → `qa` → `main`. Nunca se siembra datos fi
 | `PULSO_ENV` | `dev` | `qa` | `production` |
 | `PULSO_ALLOWED_DB_HOSTS` | opcional | host exacto del branch QA | no aplica |
 | `DEMO_GYM_SLUG` | `my-gympro-75e482` | `my-gympro-75e482` | sin valor |
-| `CULQI_*`, `MERCADO_PAGO_*` | vacías | sólo credenciales de prueba | sólo credenciales reales |
+| `CULQI_*`, `MERCADOPAGO_*` | vacías | sólo credenciales de prueba | sólo credenciales reales |
 | `PLATFORM_ADMIN_EMAILS` | correo de pruebas | correo de pruebas | correos reales de operación |
 | `BILLING_ALLOW_MANUAL_CONFIRMATION` | `true` | `true` | sin definir |
+| `PG_POOL_MAX`, `DATABASE_SSL` | `5`, `true` | `5`, `true` | según tamaño del plan, `true` |
+| `REQUIRE_EMAIL_VERIFICATION` | `false` | `false` | `true` con proveedor de correo |
 
 `PULSO_ENV` es la fuente de verdad de la guardia. En un proyecto de Vercel de QA, `VERCEL_ENV` también vale `production`, por eso hay que declarar `PULSO_ENV=qa` explícitamente.
 
@@ -36,7 +38,7 @@ En producción define siempre `PLATFORM_ADMIN_EMAILS`: sin pasarela configurada 
 
 ```json
 {
-  "test:all": "npm test && npx tsc --noEmit && npm run build",
+  "test:all": "npm test && npx tsc --noEmit --incremental false && npm run build",
   "db:reset:test": "npm run db:migrate && npm run seed:demo && npm run seed:notifications",
   "guard:demo": "node scripts/assert-demo-target.mjs"
 }
@@ -71,7 +73,7 @@ Si necesitas sembrar otro gimnasio de prueba, usa `npm run seed:demo -- --gym=mi
 
 `.github/workflows/ci.yml` hace dos cosas:
 
-- **verify** en `push` a `dev`, `qa`, `main` y en todo `pull_request`: `npm ci`, `npm test`, `npx tsc --noEmit` y `npm run build`. Usa Node 22 y cachea `.next/cache` según la guía de Next.js.
+- **verify** en `push` a `dev`, `qa`, `main` y en todo `pull_request`: `npm ci`, `npm test`, `npx tsc --noEmit --incremental false` y `npm run build`. Usa Node 22 y cachea `.next/cache` según la guía de Next.js.
 - **reset-qa-data**, manual vía `workflow_dispatch` con la opción `reset_qa_data`: ejecuta `guard:demo` y `db:reset:test` usando el secret `DATABASE_URL_QA` y el GitHub Environment `qa`.
 
 Antes de usar el job manual hay que crear el Environment `qa` en GitHub y el secret `DATABASE_URL_QA`. El job de verificación no necesita secretos.
@@ -90,7 +92,8 @@ Una vez configurados los ambientes:
 - `/check-in`: acceso por QR/código.
 - `/configuracion`: PIN de caja.
 - `/suscripcion`: facturas y confirmación manual.
-- Crons: `GET /api/cron/billing` y `GET /api/cron/classes` con `Authorization: Bearer <CRON_SECRET>` de QA.
+- Crons: `GET /api/cron/billing` y `GET /api/cron/classes` con `Authorization: Bearer <CRON_SECRET>` de QA. `vercel.json` programa billing a diario (`0 6 * * *`) y clases cada 15 minutos; Vercel envía automáticamente el header `Authorization` con `CRON_SECRET`.
+- Rate limit: la tabla `rateLimit` (creada por `npm run db:migrate`) comparte el contador persistente de Better Auth con la activación del portal y el PIN de caja.
 
 ## 7. Datos pendientes para la fase de hosting
 

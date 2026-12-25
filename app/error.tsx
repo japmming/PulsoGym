@@ -6,7 +6,13 @@ import { RefreshCw, TriangleAlert } from 'lucide-react'
 
 export default function ErrorPage({ error, reset }: { error: Error & { digest?: string }; reset: () => void }) {
   useEffect(() => {
-    console.error('Error en el panel de Pulso:', error)
+    // En producción el mensaje del error puede contener datos internos;
+    // sólo se registra el digest asignado por Next.js.
+    if (process.env.NODE_ENV === 'production') {
+      console.error('Error en el panel de Pulso:', error.digest ?? 'sin-referencia')
+    } else {
+      console.error('Error en el panel de Pulso:', error)
+    }
   }, [error])
 
   return <main className="status-screen" role="alert">

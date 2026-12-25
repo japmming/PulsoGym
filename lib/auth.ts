@@ -6,6 +6,11 @@ const requireEmailVerification = process.env.REQUIRE_EMAIL_VERIFICATION === 'tru
 
 export const auth = betterAuth({
   database: pool,
+  // Almacenamiento persistente: en serverless la memoria se reinicia por
+  // instancia y permitiría sortear el límite de inicio de sesión.
+  // `window: 600` alinea la poda automática de filas expiradas con la ventana
+  // de 10 minutos usada por las acciones sensibles del panel.
+  rateLimit: { enabled: true, storage: 'database', window: 600 },
   baseURL:
     process.env.BETTER_AUTH_URL ??
     (process.env.VERCEL_PROJECT_PRODUCTION_URL

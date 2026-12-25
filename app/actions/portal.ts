@@ -17,6 +17,8 @@ import {
   payments,
 } from '@/lib/db/schema'
 import { getPortalAccess, getPortalSession, requirePortalAccess, todayIn } from '@/lib/member-portal'
+import { assertWithinRateLimit } from '@/lib/rate-limit'
+import { PORTAL_ACTIVATION_MAX_ATTEMPTS, RATE_LIMIT_WINDOW_MS } from '@/lib/rate-limit-core'
 import {
   daysBetweenIsoDates,
   membershipPortalStatus,
@@ -117,6 +119,13 @@ export async function activatePortalCode(rawCode: unknown) {
   if (!code) throw new Error('El código no tiene el formato correcto. Revísalo e inténtalo de nuevo.')
 
   const userId = session.user.id
+  await assertWithinRateLimit(
+    'portal-activate',
+    userId,
+    PORTAL_ACTIVATION_MAX_ATTEMPTS,
+    RATE_LIMIT_WINDOW_MS,
+    'Demasiados intentos de activación. Espera unos minutos antes de volver a intentarlo.',
+  )
   const codeHash = hashPortalCode(code)
 
   try {

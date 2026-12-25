@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { and, count, desc, eq, sql } from 'drizzle-orm'
+import { and, asc, count, desc, eq, gt, sql } from 'drizzle-orm'
 import { db } from '@/lib/db'
 import { gymMembers, gymMemberships, saasInvoices, saasPaymentEvents, saasSubscriptions } from '@/lib/db/schema'
 import {
@@ -87,16 +87,26 @@ async function refreshSubscription(row: SubscriptionRow): Promise<SubscriptionRo
   const status = effectiveBillingStatus(row, now)
   if (status === row.status) return row
 
-  if (status === 'past_due') {
-    const plan = getSaasPlan(row.planId)
-    const pending = await findPendingInvoice(row.gymId)
-    const start = now
-    const end = addDays(start, BILLING_PERIOD_DAYS)
-    if (!pending) {
-      await db.transaction(async tx => {
+  // Bloqueo de fila durante toda la decisión: evita que dos ejecuciones
+  // concurrentes del cron emitan dos facturas pending para el mismo gimnasio.
+  return db.transaction(async tx => {
+    const [locked] = await tx.select().from(saasSubscriptions)
+      .where(eq(saasSubscriptions.id, row.id)).for('update').limit(1)
+    if (!locked) return row
+    const effective = effectiveBillingStatus(locked, now)
+    if (effective === locked.status) return locked
+
+    if (effective === 'past_due') {
+      const plan = getSaasPlan(locked.planId)
+      const [pending] = await tx.select({ id: saasInvoices.id }).from(saasInvoices)
+        .where(and(eq(saasInvoices.gymId, locked.gymId), eq(saasInvoices.status, 'pending')))
+        .limit(1)
+      const start = now
+      const end = addDays(start, BILLING_PERIOD_DAYS)
+      if (!pending) {
         await tx.insert(saasInvoices).values({
           id: randomUUID(),
-          gymId: row.gymId,
+          gymId: locked.gymId,
           planId: plan.id,
           planName: plan.name,
           amount: plan.price,
@@ -107,39 +117,29 @@ async function refreshSubscription(row: SubscriptionRow): Promise<SubscriptionRo
           dueDate: limaDate(start),
           reference: invoiceReference(),
         })
-        await tx.update(saasSubscriptions).set({
-          status: 'past_due',
-          currentPeriodStart: start,
-          currentPeriodEnd: end,
-          updatedAt: now,
-        }).where(eq(saasSubscriptions.id, row.id))
-      })
-    } else {
-      // La factura pudo emitirse durante la prueba. Al vencer el servicio el
-      // período pagado y el inicio de la gracia corren desde hoy, no desde la
-      // fecha en que se generó la factura.
-      await db.transaction(async tx => {
+      } else {
+        // La factura pudo emitirse durante la prueba. Al vencer el servicio el
+        // período pagado y el inicio de la gracia corren desde hoy, no desde la
+        // fecha en que se generó la factura.
         await tx.update(saasInvoices).set({
           periodStart: limaDate(start),
           periodEnd: limaDate(end),
           dueDate: limaDate(start),
         }).where(eq(saasInvoices.id, pending.id))
-        await tx.update(saasSubscriptions).set({
-          status: 'past_due',
-          currentPeriodStart: start,
-          currentPeriodEnd: end,
-          updatedAt: now,
-        }).where(eq(saasSubscriptions.id, row.id))
-      })
+      }
+      const [updated] = await tx.update(saasSubscriptions).set({
+        status: 'past_due',
+        currentPeriodStart: start,
+        currentPeriodEnd: end,
+        updatedAt: now,
+      }).where(eq(saasSubscriptions.id, locked.id)).returning()
+      return updated ?? locked
     }
-  } else {
-    await db.update(saasSubscriptions).set({ status, updatedAt: now })
-      .where(eq(saasSubscriptions.id, row.id))
-  }
 
-  const [updated] = await db.select().from(saasSubscriptions)
-    .where(eq(saasSubscriptions.id, row.id)).limit(1)
-  return updated ?? { ...row, status }
+    const [updated] = await tx.update(saasSubscriptions).set({ status: effective, updatedAt: now })
+      .where(eq(saasSubscriptions.id, locked.id)).returning()
+    return updated ?? locked
+  })
 }
 
 /**
@@ -805,22 +805,34 @@ export async function reconcileRecurringCharge(input: {
   })
 }
 
-/** Revisa las suscripciones vencidas y emite facturas pendientes una sola vez. */
-export async function sweepBillingSubscriptions(limit = 500) {
-  const rows = await db.select().from(saasSubscriptions).limit(limit)
+/** Revisa todas las suscripciones por cursor y emite facturas pendientes una sola vez. */
+export async function sweepBillingSubscriptions(batchSize = 200) {
+  const size = Math.min(Math.max(Number(batchSize) || 200, 1), 500)
+  let cursor: string | null = null
+  let checked = 0
   let updated = 0
-  for (const row of rows) {
-    try {
-      const next = await refreshSubscription(row)
-      if (next.status !== row.status) updated += 1
-    } catch (error) {
-      console.error(JSON.stringify({
-        level: 'error',
-        event: 'billing.sweep_failed',
-        gymId: row.gymId,
-        message: error instanceof Error ? error.message : String(error),
-      }))
+  while (true) {
+    const rows = await db.select().from(saasSubscriptions)
+      .where(cursor ? gt(saasSubscriptions.id, cursor) : undefined)
+      .orderBy(asc(saasSubscriptions.id))
+      .limit(size)
+    if (!rows.length) break
+    for (const row of rows) {
+      try {
+        const next = await refreshSubscription(row)
+        if (next.status !== row.status) updated += 1
+      } catch (error) {
+        console.error(JSON.stringify({
+          level: 'error',
+          event: 'billing.sweep_failed',
+          gymId: row.gymId,
+          message: error instanceof Error ? error.message : String(error),
+        }))
+      }
     }
+    checked += rows.length
+    cursor = rows[rows.length - 1].id
+    if (rows.length < size) break
   }
-  return { checked: rows.length, updated }
+  return { checked, updated }
 }

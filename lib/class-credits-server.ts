@@ -65,15 +65,29 @@ export async function chargeClassCredit(tx: Tx, gymId: string, memberId: string,
       creditsUsed: membership.creditsUsed,
     }
   }
-  const creditsUsed = membership.creditsUsed + 1
-  await tx.update(memberMemberships)
-    .set({ creditsUsed, updatedAt: new Date() })
-    .where(and(eq(memberMemberships.id, membership.id), eq(memberMemberships.gymId, gymId)))
+  // Descuento condicional atómico: dos reservas simultáneas en clases distintas
+  // no pueden leer el mismo `creditsUsed` y descontar de más.
+  const [updated] = await tx.update(memberMemberships)
+    .set({ creditsUsed: sql`${memberMemberships.creditsUsed} + 1`, updatedAt: new Date() })
+    .where(and(
+      eq(memberMemberships.id, membership.id),
+      eq(memberMemberships.gymId, gymId),
+      sql`(${membership.classCredits} is null or ${memberMemberships.creditsUsed} < ${membership.classCredits ?? 0})`,
+    ))
+    .returning({ creditsUsed: memberMemberships.creditsUsed })
+  if (!updated) {
+    return {
+      ok: false as const,
+      reason: 'no-credits' as const,
+      creditsAllowed: Number(membership.classCredits ?? 0),
+      creditsUsed: membership.creditsUsed,
+    }
+  }
   return {
     ok: true as const,
     membershipId: membership.id,
     creditsAllowed: membership.classCredits,
-    creditsUsed,
+    creditsUsed: updated.creditsUsed,
   }
 }
 

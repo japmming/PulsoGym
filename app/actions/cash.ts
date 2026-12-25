@@ -1,6 +1,6 @@
 ﻿'use server'
 
-import { and, desc, eq, gte, inArray, isNull, lte, max, ne, sql } from 'drizzle-orm'
+import { and, desc, eq, gte, inArray, isNull, lte, max, ne, or, sql } from 'drizzle-orm'
 import { randomUUID } from 'node:crypto'
 import { revalidatePath } from 'next/cache'
 import { db } from '@/lib/db'
@@ -8,6 +8,8 @@ import { compareBy, normalizeTableQuery, sliceTable, type TableQuery } from '@/l
 import { requireGymContext } from '@/lib/gym-context'
 import { cashChecks, cashExpenses, cashSessions, gymAuditLogs, gymProfiles, membershipPlans, paymentAllocations, payments, productSales } from '@/lib/db/schema'
 import { hashCashPin, isValidCashPin, verifyCashPin } from '@/lib/cash-pin'
+import { assertWithinRateLimit } from '@/lib/rate-limit'
+import { CASH_PIN_MAX_ATTEMPTS, RATE_LIMIT_WINDOW_MS } from '@/lib/rate-limit-core'
 import type { PaymentMethod } from '@/lib/payment-types'
 import {
   cashDifference,
@@ -241,8 +243,12 @@ export async function getFinanceOverview(): Promise<FinanceOverview> {
         isNull(productSales.voidedAt),
       )),
     db.select().from(cashSessions)
-      .where(eq(cashSessions.gymId, gymId))
-      .orderBy(desc(cashSessions.businessDate)),
+      .where(and(
+        eq(cashSessions.gymId, gymId),
+        or(gte(cashSessions.openedAt, historyFrom), eq(cashSessions.status, 'open')),
+      ))
+      .orderBy(desc(cashSessions.businessDate), desc(cashSessions.shiftNumber))
+      .limit(200),
     db.select().from(cashExpenses)
       .where(and(eq(cashExpenses.gymId, gymId), gte(cashExpenses.createdAt, historyFrom)))
       .orderBy(desc(cashExpenses.createdAt)),
@@ -785,6 +791,13 @@ export async function updateClosedCashSession(input: { sessionId: string; pin: s
   const [profile] = await db.select({ cashPinHash: gymProfiles.cashPinHash, cashPinEnabled: gymProfiles.cashPinEnabled })
     .from(gymProfiles).where(eq(gymProfiles.id, gymId)).limit(1)
   if (!profile?.cashPinEnabled || !profile.cashPinHash) throw new Error('Configura un PIN de caja para corregir cierres')
+  await assertWithinRateLimit(
+    'cash-pin',
+    userId,
+    CASH_PIN_MAX_ATTEMPTS,
+    RATE_LIMIT_WINDOW_MS,
+    'Demasiados intentos con el PIN de caja. Espera unos minutos antes de volver a intentarlo.',
+  )
   if (!await verifyCashPin(profile.cashPinHash, typeof input?.pin === 'string' ? input.pin : '')) throw new Error('PIN de caja incorrecto')
 
   const hasCount = input?.countedCash !== undefined

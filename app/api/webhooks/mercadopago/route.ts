@@ -10,6 +10,7 @@ import {
   type PaymentOutcome,
   type ProviderPayment,
 } from '@/lib/payments/mercadopago'
+import { readLimitedJson, sanitizeNotification } from '@/lib/webhook-request'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -37,17 +38,11 @@ export async function POST(request: Request) {
   }
 
   const url = new URL(request.url)
-  let body: NotificationBody | null = null
-  try {
-    body = await request.json() as NotificationBody
-  } catch {
-    body = null
-  }
-
-  const queryDataId = url.searchParams.get('data.id') ?? url.searchParams.get('id')
-  const bodyDataId = body?.data?.id != null ? String(body.data.id) : null
-  const dataId = queryDataId ?? bodyDataId
-  const type = (url.searchParams.get('type') ?? body?.type ?? body?.topic ?? 'payment').trim().toLowerCase()
+  const requestId = request.headers.get('x-request-id') ?? null
+  // Mercado Pago envía `data.id` en la query y firma ese valor. Autenticar antes
+  // de leer el cuerpo evita parsear cargas arbitrarias de un remitente no válido.
+  const dataId = url.searchParams.get('data.id') ?? url.searchParams.get('id')
+  const type = (url.searchParams.get('type') ?? 'payment').trim().toLowerCase()
 
   if (!dataId) {
     return NextResponse.json({ error: 'missing_data_id' }, { status: 400 })
@@ -55,32 +50,40 @@ export async function POST(request: Request) {
 
   const validSignature = verifyMercadoPagoSignature({
     signature: request.headers.get('x-signature'),
-    requestId: request.headers.get('x-request-id'),
+    requestId,
     dataId,
     secret,
   })
   if (!validSignature) {
-    console.error(JSON.stringify({ level: 'warn', event: 'billing.webhook_invalid_signature', dataId }))
+    console.error(JSON.stringify({ level: 'warn', event: 'billing.webhook_invalid_signature', dataId, requestId }))
     return NextResponse.json({ error: 'invalid_signature' }, { status: 401 })
   }
 
+  const parsedBody = await readLimitedJson(request)
+  if (!parsedBody.ok) {
+    return NextResponse.json({ error: parsedBody.status === 413 ? 'payload_too_large' : 'invalid_json' }, { status: parsedBody.status })
+  }
+  const body = (parsedBody.value && typeof parsedBody.value === 'object' && !Array.isArray(parsedBody.value)
+    ? parsedBody.value : null) as NotificationBody | null
+  const eventType = (body?.type ?? body?.topic ?? type).trim().toLowerCase()
+
   try {
-    let eventId = paymentEventId(type, body?.id != null ? String(body.id) : dataId, body?.action)
+    let eventId = paymentEventId(eventType, body?.id != null ? String(body.id) : dataId, body?.action)
     let payment: ProviderPayment | null = null
     let outcome: PaymentOutcome | null = null
 
-    if (type === 'payment') {
+    if (eventType === 'payment') {
       payment = await fetchMercadoPagoPayment(dataId)
       outcome = mapMercadoPagoStatus(payment.status)
-      eventId = paymentEventId(type, payment.id, outcome)
+      eventId = paymentEventId(eventType, payment.id, outcome)
     }
 
     const result = await recordProviderEvent({
       provider: MERCADOPAGO_PROVIDER,
       eventId,
-      eventType: type,
+      eventType,
       payload: {
-        notification: body ?? { type, data: { id: dataId } },
+        notification: sanitizeNotification(body ?? { type: eventType, data: { id: dataId } }),
         payment: payment ? {
           id: payment.id,
           status: payment.status,
@@ -102,6 +105,7 @@ export async function POST(request: Request) {
         level: 'info',
         event: 'billing.webhook_processed',
         eventId,
+        requestId,
         outcome: result.outcome,
         gymId: result.gymId,
         invoiceId: result.invoiceId,
@@ -111,6 +115,7 @@ export async function POST(request: Request) {
         level: 'warn',
         event: 'billing.webhook_unmatched',
         eventId,
+        requestId,
         outcome: result.outcome,
         gymId: result.gymId,
         invoiceId: result.invoiceId,
@@ -123,6 +128,7 @@ export async function POST(request: Request) {
       level: 'error',
       event: 'billing.webhook_failed',
       dataId,
+      requestId,
       message: error instanceof Error ? error.message : String(error),
     }))
     return NextResponse.json({ error: 'processing_failed' }, { status: 500 })

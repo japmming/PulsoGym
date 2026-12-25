@@ -1,6 +1,6 @@
 'use server'
 
-import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm'
+import { and, desc, eq, gte, inArray, isNull, sql } from 'drizzle-orm'
 import { randomUUID } from 'node:crypto'
 import { revalidatePath } from 'next/cache'
 import { db } from '@/lib/db'
@@ -69,7 +69,12 @@ async function loadGymMembers(): Promise<GymMemberRecord[]> {
       .where(eq(memberMemberships.gymId, gymId))
       .orderBy(desc(memberMemberships.createdAt)),
     db.select({ membershipId: checkinRecords.membershipId, checkedAt: checkinRecords.checkedAt, localDate: checkinRecords.localDate, memberName: checkinRecords.memberName })
-      .from(checkinRecords).where(eq(checkinRecords.gymId, gymId)).orderBy(desc(checkinRecords.checkedAt)),
+      .from(checkinRecords)
+      .where(and(
+        eq(checkinRecords.gymId, gymId),
+        gte(checkinRecords.localDate, new Date(Date.now() - 95 * 86_400_000).toISOString().slice(0, 10)),
+      ))
+      .orderBy(desc(checkinRecords.checkedAt)),
     db.select({ timezone: gymProfiles.timezone }).from(gymProfiles).where(eq(gymProfiles.id, gymId)).limit(1),
     db.select({ memberId: memberPortalCodes.memberId, expiresAt: memberPortalCodes.expiresAt, usedAt: memberPortalCodes.usedAt })
       .from(memberPortalCodes)
@@ -95,9 +100,12 @@ async function loadGymMembers(): Promise<GymMemberRecord[]> {
 
   const lastVisitByMembership = new Map<string, string>()
   const lastVisitByName = new Map<string, string>()
+  const timeFormatter = new Intl.DateTimeFormat('es', { timeZone, hour: '2-digit', minute: '2-digit' })
+  const dateFormatter = new Intl.DateTimeFormat('es', { timeZone, day: '2-digit', month: 'short' })
   for (const checkin of checkins) {
-    const formatted = new Intl.DateTimeFormat('es', { timeZone, hour: '2-digit', minute: '2-digit' }).format(checkin.checkedAt)
-    const label = checkin.localDate === today ? `Hoy, ${formatted}` : new Intl.DateTimeFormat('es', { timeZone, day: '2-digit', month: 'short' }).format(checkin.checkedAt)
+    const label = checkin.localDate === today
+      ? `Hoy, ${timeFormatter.format(checkin.checkedAt)}`
+      : dateFormatter.format(checkin.checkedAt)
     if (!lastVisitByMembership.has(checkin.membershipId)) lastVisitByMembership.set(checkin.membershipId, label)
     if (!lastVisitByName.has(normalizeName(checkin.memberName))) lastVisitByName.set(normalizeName(checkin.memberName), label)
   }

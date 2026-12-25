@@ -12,17 +12,18 @@ export const metadata: Metadata = {
 export default async function PortalActivationPage({ searchParams }: { searchParams: Promise<{ codigo?: string | string[] }> }) {
   const params = await searchParams
   const rawCode = typeof params.codigo === 'string' ? params.codigo : ''
-  const code = normalizePortalCode(rawCode)
+  const code = normalizePortalCode(rawCode) ?? ''
   const session = await getPortalSession()
 
+  // El código no se reenvía en `next`: se conserva en sessionStorage durante el
+  // inicio de sesión para no exponerlo en access logs, historial ni Referer.
   if (!session?.user) {
-    const next = code ? `/portal/activar?codigo=${code}` : '/portal'
-    redirect(`/sign-in?next=${encodeURIComponent(next)}`)
+    if (code) return <PortalEntry signedIn={false} initialCode={code} />
+    redirect('/sign-in?next=%2Fportal')
   }
 
   const [access, staffAccess] = await Promise.all([getPortalAccess(), getGymAccess()])
   if (access) redirect('/portal')
-  if (!code) redirect('/portal')
 
   // Si la sesión pertenece al equipo del gimnasio no consumimos el código por
   // accidente: el socio debe activarlo desde su propia cuenta.

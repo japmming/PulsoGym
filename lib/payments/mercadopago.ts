@@ -136,9 +136,25 @@ export function normalizeMercadoPagoPayment(value: unknown): ProviderPayment | n
   }
 }
 
+/** Registra el detalle en servidor y devuelve un mensaje seguro para el usuario. */
 async function parseError(response: Response) {
   const text = await response.text().catch(() => '')
-  return text.slice(0, 500) || `HTTP ${response.status}`
+  console.error(JSON.stringify({
+    level: 'error',
+    event: 'payments.mercadopago_api_error',
+    status: response.status,
+    detail: text.slice(0, 300).replace(/[^\p{L}\p{N} .,_:-]/gu, ''),
+  }))
+  if (response.status === 400 || response.status === 422) {
+    return 'Mercado Pago rechazó los datos del pago. Revisa la información e inténtalo de nuevo.'
+  }
+  if (response.status === 401 || response.status === 403) {
+    return 'La integración con Mercado Pago no está autorizada. Contacta a soporte.'
+  }
+  if (response.status === 404) return 'No encontramos el recurso solicitado en Mercado Pago.'
+  if (response.status === 429) return 'Mercado Pago recibió demasiadas solicitudes. Inténtalo en unos minutos.'
+  if (response.status >= 500) return 'Mercado Pago no está disponible en este momento. Inténtalo más tarde.'
+  return `Mercado Pago devolvió un error (HTTP ${response.status}).`
 }
 
 export async function createMercadoPagoPreference(input: {

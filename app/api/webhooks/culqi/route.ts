@@ -26,6 +26,7 @@ import {
   verifyCulqiWebhookAuth,
   type CulqiSubscription,
 } from '@/lib/payments/culqi'
+import { readLimitedJson, sanitizeNotification } from '@/lib/webhook-request'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -77,8 +78,8 @@ function revalidateBilling() {
   revalidatePath('/resumen')
 }
 
-function log(level: 'info' | 'warn' | 'error', event: string, details: Record<string, unknown>) {
-  const line = JSON.stringify({ level, event, ...details })
+function log(level: 'info' | 'warn' | 'error', event: string, details: Record<string, unknown>, requestId: string | null = null) {
+  const line = JSON.stringify({ level, event, requestId, ...details })
   if (level === 'error') console.error(line)
   else if (level === 'warn') console.warn(line)
   else console.info(line)
@@ -89,7 +90,7 @@ function log(level: 'info' | 'warn' | 'error', event: string, details: Record<st
  * asíncrona y sin firma HMAC, así que igual que con los cargos se reconsulta el
  * recurso oficial y se concilia de forma idempotente.
  */
-async function handleSubscriptionEvent(type: string, body: CulqiEvent) {
+async function handleSubscriptionEvent(type: string, body: CulqiEvent, requestId: string | null) {
   const ids = extractCulqiRecurringIds(type, body.data)
   const fallback = normalizeCulqiSubscription(body.data)
   const subscriptionId = ids.subscriptionId ?? fallback?.id ?? null
@@ -106,13 +107,13 @@ async function handleSubscriptionEvent(type: string, body: CulqiEvent) {
       type,
       subscriptionId,
       message: error instanceof Error ? error.message : String(error),
-    })
+    }, requestId)
     return NextResponse.json({ error: 'subscription_unavailable' }, { status: 500 })
   }
 
   const local = await resolveLocalSubscription(subscriptionId, snapshot)
   if (!local) {
-    log('warn', 'billing.culqi_subscription_unmatched', { type, subscriptionId })
+    log('warn', 'billing.culqi_subscription_unmatched', { type, subscriptionId }, requestId)
     return NextResponse.json({ received: true, ignored: true, reason: 'unknown_subscription' })
   }
 
@@ -143,14 +144,14 @@ async function handleSubscriptionEvent(type: string, body: CulqiEvent) {
             subscriptionId,
             chargeId,
             message: error instanceof Error ? error.message : String(error),
-          })
+          }, requestId)
           return NextResponse.json({ error: 'charge_unavailable' }, { status: 500 })
         }
         log('warn', 'billing.culqi_subscription_charge_fetch_failed', {
           subscriptionId,
           chargeId,
           type,
-        })
+        }, requestId)
       }
 
       if (charge) {
@@ -162,7 +163,7 @@ async function handleSubscriptionEvent(type: string, body: CulqiEvent) {
           outcome,
           payment,
           payload: {
-            notification: body,
+            notification: sanitizeNotification(body),
             charge: {
               id: charge.id,
               amountCents: charge.amountCents,
@@ -187,7 +188,7 @@ async function handleSubscriptionEvent(type: string, body: CulqiEvent) {
           outcome: result.outcome,
           gymId: result.gymId,
           invoiceId: result.invoiceId,
-        })
+        }, requestId)
         return NextResponse.json({
           received: true,
           result: result.status,
@@ -206,7 +207,7 @@ async function handleSubscriptionEvent(type: string, body: CulqiEvent) {
       provider: CULQI_PROVIDER,
       eventId: culqiSubscriptionEventId(subscriptionId, readString(body.id) || type),
       eventType: type,
-      payload: { notification: body, subscriptionId },
+      payload: { notification: sanitizeNotification(body), subscriptionId },
       outcome: 'subscription_charge_failed',
       gymId: local.gymId,
       state,
@@ -215,7 +216,7 @@ async function handleSubscriptionEvent(type: string, body: CulqiEvent) {
     log('warn', 'billing.culqi_subscription_charge_failed', {
       subscriptionId,
       result: result.status,
-    })
+    }, requestId)
     return NextResponse.json({ received: true, result: result.status })
   }
 
@@ -223,7 +224,7 @@ async function handleSubscriptionEvent(type: string, body: CulqiEvent) {
     provider: CULQI_PROVIDER,
     eventId: culqiSubscriptionEventId(subscriptionId, type),
     eventType: type,
-    payload: { notification: body, subscription: snapshot ?? { id: subscriptionId } },
+    payload: { notification: sanitizeNotification(body), subscription: { id: subscriptionId, status: snapshot?.status ?? null } },
     outcome: snapshot?.status ?? type,
     gymId: local.gymId,
     state,
@@ -234,7 +235,7 @@ async function handleSubscriptionEvent(type: string, body: CulqiEvent) {
     subscriptionId,
     gymId: local.gymId,
     result: result.status,
-  })
+  }, requestId)
   return NextResponse.json({ received: true, result: result.status })
 }
 
@@ -246,6 +247,7 @@ async function handleSubscriptionEvent(type: string, body: CulqiEvent) {
  * oficial y conciliación idempotente y validada por monto/moneda/factura.
  */
 export async function POST(request: Request) {
+  const requestId = request.headers.get('x-request-id') ?? null
   if (!culqiApiConfigured()) {
     console.error(JSON.stringify({ level: 'error', event: 'billing.culqi_webhook_not_configured' }))
     return NextResponse.json({ error: 'not_configured' }, { status: 503 })
@@ -259,7 +261,7 @@ export async function POST(request: Request) {
       password: process.env.CULQI_WEBHOOK_PASSWORD?.trim() ?? '',
     })
     if (!validAuth) {
-      console.error(JSON.stringify({ level: 'warn', event: 'billing.culqi_webhook_invalid_auth' }))
+      console.error(JSON.stringify({ level: 'warn', event: 'billing.culqi_webhook_invalid_auth', requestId }))
       return NextResponse.json({ error: 'invalid_auth' }, { status: 401 })
     }
   } else if (isProduction) {
@@ -270,12 +272,12 @@ export async function POST(request: Request) {
     console.warn(JSON.stringify({ level: 'warn', event: 'billing.culqi_webhook_auth_not_configured', env: process.env.PULSO_ENV ?? process.env.NODE_ENV ?? 'unknown' }))
   }
 
-  let body: CulqiEvent | null = null
-  try {
-    body = await request.json() as CulqiEvent
-  } catch {
-    return NextResponse.json({ error: 'invalid_json' }, { status: 400 })
+  const parsedBody = await readLimitedJson(request)
+  if (!parsedBody.ok) {
+    return NextResponse.json({ error: parsedBody.status === 413 ? 'payload_too_large' : 'invalid_json' }, { status: parsedBody.status })
   }
+  const body = (parsedBody.value && typeof parsedBody.value === 'object' && !Array.isArray(parsedBody.value)
+    ? parsedBody.value : {}) as CulqiEvent
 
   const type = readString(body?.type).toLowerCase()
   const isSubscription = type.startsWith('subscription.')
@@ -285,7 +287,7 @@ export async function POST(request: Request) {
   }
 
   try {
-    if (isSubscription) return await handleSubscriptionEvent(type, body ?? {})
+    if (isSubscription) return await handleSubscriptionEvent(type, body, requestId)
 
     const chargeId = extractCulqiChargeId(type, body?.data)
     if (!chargeId) {
@@ -302,7 +304,7 @@ export async function POST(request: Request) {
       eventId,
       eventType: 'payment',
       payload: {
-        notification: body ?? { type, data: { id: chargeId } },
+        notification: sanitizeNotification(body ?? { type, data: { id: chargeId } }),
         charge: {
           id: charge.id,
           amountCents: charge.amountCents,
@@ -325,6 +327,7 @@ export async function POST(request: Request) {
         level: 'info',
         event: 'billing.culqi_webhook_processed',
         eventId,
+        requestId,
         outcome: result.outcome,
         gymId: result.gymId,
         invoiceId: result.invoiceId,
@@ -334,6 +337,7 @@ export async function POST(request: Request) {
         level: 'warn',
         event: 'billing.culqi_webhook_unmatched',
         eventId,
+        requestId,
         outcome: result.outcome,
         gymId: result.gymId,
         invoiceId: result.invoiceId,
@@ -346,6 +350,7 @@ export async function POST(request: Request) {
       level: 'error',
       event: 'billing.culqi_webhook_failed',
       type,
+      requestId,
       message: error instanceof Error ? error.message : String(error),
     }))
     return NextResponse.json({ error: 'processing_failed' }, { status: 500 })

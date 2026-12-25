@@ -209,7 +209,13 @@ export async function getRetailData(): Promise<RetailOverview> {
   ])
 
   const recent = saleRows.slice(0, 40)
-  const saleIds = [...new Set(saleRows.map(sale => sale.id))]
+  const activeSales = saleRows.filter(sale => !sale.voidedAt)
+  const last30 = activeSales.filter(sale => {
+    const day = dateInTimezone(sale.createdAt, timeZone)
+    return day >= offsetIsoDate(today, -29) && day <= today
+  })
+  // Sólo se cargan los ítems de las ventas que se muestran o agregan.
+  const saleIds = [...new Set([...recent, ...last30].map(sale => sale.id))]
   const itemRows = saleIds.length
     ? await db.select().from(productSaleItems)
         .where(and(eq(productSaleItems.gymId, gymId), inArray(productSaleItems.saleId, saleIds)))
@@ -231,12 +237,7 @@ export async function getRetailData(): Promise<RetailOverview> {
     itemsBySale.set(item.saleId, entry)
   }
 
-  const activeSales = saleRows.filter(sale => !sale.voidedAt)
   const todaySales = activeSales.filter(sale => dateInTimezone(sale.createdAt, timeZone) === today)
-  const last30 = activeSales.filter(sale => {
-    const day = dateInTimezone(sale.createdAt, timeZone)
-    return day >= offsetIsoDate(today, -29) && day <= today
-  })
 
   const todayTotals = {
     salesTotal: roundMoney(todaySales.reduce((total, sale) => total + sale.total, 0)),

@@ -196,12 +196,15 @@ export async function assignMembership(input: { memberId: string; planId: string
   const [profile] = await db.select({ timezone: gymProfiles.timezone }).from(gymProfiles).where(eq(gymProfiles.id, gymId)).limit(1)
   const today = todayIn(profile?.timezone ?? 'America/Lima')
   const assignment = await db.transaction(async tx => {
-    const [[member], [plan], [paused]] = await Promise.all([
-      tx.select({ id: gymMembers.id, name: gymMembers.name }).from(gymMembers).where(and(eq(gymMembers.id, memberId), eq(gymMembers.gymId, gymId), eq(gymMembers.status, 'active'))).limit(1),
+    // Mutex por socio: serializa asignaciones, renovaciones y cobros para no
+    // solapar periodos ni duplicar deuda pendiente.
+    const [member] = await tx.select({ id: gymMembers.id, name: gymMembers.name }).from(gymMembers)
+      .where(and(eq(gymMembers.id, memberId), eq(gymMembers.gymId, gymId), eq(gymMembers.status, 'active'))).for('update').limit(1)
+    if (!member) throw new Error('No encontramos un socio activo con esos datos')
+    const [[plan], [paused]] = await Promise.all([
       tx.select().from(membershipPlans).where(and(eq(membershipPlans.id, planId), eq(membershipPlans.gymId, gymId), eq(membershipPlans.isActive, true))).for('update').limit(1),
       tx.select({ id: memberMemberships.id }).from(memberMemberships).where(and(eq(memberMemberships.gymId, gymId), eq(memberMemberships.memberId, memberId), eq(memberMemberships.status, 'paused'))).limit(1),
     ])
-    if (!member) throw new Error('No encontramos un socio activo con esos datos')
     if (!plan) throw new Error('El plan no está disponible')
     if (paused) throw new Error('La membresía está congelada. Reactívala antes de asignar un nuevo plan.')
     await assertNoPendingDebt(tx, gymId, memberId)
@@ -257,8 +260,9 @@ export async function renewMembership(input: {
   const today = todayIn(profile?.timezone ?? 'America/Lima')
 
   const result = await db.transaction(async tx => {
+    // Mutex por socio antes de leer deuda y última vigencia.
     const [member] = await tx.select({ id: gymMembers.id, name: gymMembers.name }).from(gymMembers)
-      .where(and(eq(gymMembers.id, memberId), eq(gymMembers.gymId, gymId), eq(gymMembers.status, 'active'))).limit(1)
+      .where(and(eq(gymMembers.id, memberId), eq(gymMembers.gymId, gymId), eq(gymMembers.status, 'active'))).for('update').limit(1)
     if (!member) throw new Error('No encontramos un socio activo con esos datos')
     const [plan] = await tx.select().from(membershipPlans)
       .where(and(eq(membershipPlans.id, planId), eq(membershipPlans.gymId, gymId), eq(membershipPlans.isActive, true))).limit(1)

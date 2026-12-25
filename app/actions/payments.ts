@@ -1,6 +1,6 @@
 'use server'
 
-import { and, desc, eq, gte, inArray } from 'drizzle-orm'
+import { and, asc, count, desc, eq, gte, inArray, sql } from 'drizzle-orm'
 import { randomUUID } from 'node:crypto'
 import { revalidatePath } from 'next/cache'
 import { db } from '@/lib/db'
@@ -10,9 +10,10 @@ import type { PaymentMethod, PaymentRecord, PaymentStatus } from '@/lib/payment-
 import { isValidIsoDate, membershipEndDate, paymentAmountInCents } from '@/lib/operation-validation'
 import { renewalStartDate } from '@/lib/membership-cycle'
 import { applyAllocation, remainingBalance } from '@/lib/payment-cycle'
+import { roundMoney } from '@/lib/cash-cycle'
 import { sweepOverduePayments } from '@/lib/payments-server'
 import { assertNotInClosedCashSession } from '@/lib/cash-session-guard'
-import { compareBy, normalizeTableQuery, sliceTable, type TableQuery, type TableResult } from '@/lib/pagination'
+import { buildTableResult, normalizeTableQuery, type TableQuery, type TableResult } from '@/lib/pagination'
 
 type NewPaymentInput = {
   memberId: string
@@ -131,31 +132,34 @@ async function createMembershipForPayment(
   return { membershipId, startsOn }
 }
 
+const paymentColumns = {
+  id: payments.id,
+  memberName: payments.memberName,
+  description: payments.description,
+  amount: payments.amount,
+  amountPaid: payments.amountPaid,
+  currency: payments.currency,
+  method: payments.method,
+  status: payments.status,
+  dueDate: payments.dueDate,
+  paidAt: payments.paidAt,
+  reference: payments.reference,
+  memberId: payments.memberId,
+  planId: payments.planId,
+  startsOn: payments.startsOn,
+  membershipId: payments.membershipId,
+  voidedAt: payments.voidedAt,
+  voidReason: payments.voidReason,
+  createdAt: payments.createdAt,
+}
+
 export async function getPayments(): Promise<PaymentRecord[]> {
   const { gymId } = await requireGymContext('finance.view')
   // Paso automático a vencido: se ejecuta de forma perezosa al abrir finanzas
   // y también desde el cron, para no depender de una tarea externa.
   await sweepOverduePayments(gymId)
-  const rows = await db.select({
-    id: payments.id,
-    memberName: payments.memberName,
-    description: payments.description,
-    amount: payments.amount,
-    amountPaid: payments.amountPaid,
-    currency: payments.currency,
-    method: payments.method,
-    status: payments.status,
-    dueDate: payments.dueDate,
-    paidAt: payments.paidAt,
-    reference: payments.reference,
-    memberId: payments.memberId,
-    planId: payments.planId,
-    startsOn: payments.startsOn,
-    membershipId: payments.membershipId,
-    voidedAt: payments.voidedAt,
-    voidReason: payments.voidReason,
-    createdAt: payments.createdAt,
-  }).from(payments).where(eq(payments.gymId, gymId)).orderBy(desc(payments.createdAt))
+  const rows = await db.select(paymentColumns)
+    .from(payments).where(eq(payments.gymId, gymId)).orderBy(desc(payments.createdAt))
   return rows.map(toPaymentRecord)
 }
 
@@ -167,41 +171,59 @@ export type PaymentStats = {
   averageTicket: number
 }
 
-/** Métricas del libro de pagos, calculadas en servidor e independientes de la página. */
+/** Métricas del libro de pagos agregadas en SQL, sin cargar el historial completo. */
 export async function getPaymentStats(): Promise<PaymentStats> {
-  const payments = await getPayments()
-  const outstanding = payments.filter(payment => payment.status === 'pending' || payment.status === 'overdue')
-  const paid = payments.filter(payment => payment.status === 'paid')
+  const { gymId } = await requireGymContext('finance.view')
+  const [stats] = await db.select({
+    outstandingCount: sql<number>`count(*) filter (where ${payments.status} in ('pending', 'overdue'))::int`,
+    pendingTotal: sql<string>`coalesce(sum(case when ${payments.status} in ('pending', 'overdue') then greatest(0, ${payments.amount} - ${payments.amountPaid}) else 0 end), 0)::text`,
+    partialCount: sql<number>`count(*) filter (where ${payments.status} in ('pending', 'overdue') and ${payments.amountPaid} > 0)::int`,
+    overdueCount: sql<number>`count(*) filter (where ${payments.status} = 'overdue')::int`,
+    paidCount: sql<number>`count(*) filter (where ${payments.status} = 'paid')::int`,
+    paidTotal: sql<string>`coalesce(sum(case when ${payments.status} = 'paid' then ${payments.amount} else 0 end), 0)::text`,
+  }).from(payments).where(eq(payments.gymId, gymId))
+  const paidCount = Number(stats?.paidCount ?? 0)
   return {
-    outstandingCount: outstanding.length,
-    pendingTotal: Math.round(outstanding.reduce((total, payment) => total + payment.balance, 0) * 100) / 100,
-    partialCount: outstanding.filter(payment => payment.amountPaid > 0).length,
-    overdueCount: payments.filter(payment => payment.status === 'overdue').length,
-    averageTicket: paid.length ? Math.round(paid.reduce((total, payment) => total + payment.amount, 0) / paid.length * 100) / 100 : 0,
+    outstandingCount: Number(stats?.outstandingCount ?? 0),
+    pendingTotal: roundMoney(Number(stats?.pendingTotal ?? 0)),
+    partialCount: Number(stats?.partialCount ?? 0),
+    overdueCount: Number(stats?.overdueCount ?? 0),
+    averageTicket: paidCount ? roundMoney(Number(stats?.paidTotal ?? 0) / paidCount) : 0,
   }
 }
 
 const PAYMENT_SORTS = ['createdAt', 'amount', 'memberName', 'dueDate', 'status'] as const
+const PAYMENT_STATUSES: PaymentStatus[] = ['paid', 'pending', 'overdue', 'voided', 'refunded']
 export type PaymentTableQuery = TableQuery & { status?: string | null }
 
-/** Historial paginado en servidor. */
+/** Historial paginado y filtrado en SQL, sin transferir el libro completo. */
 export async function listPayments(query: PaymentTableQuery = {}): Promise<TableResult<PaymentRecord>> {
+  const { gymId } = await requireGymContext('finance.view')
+  await sweepOverduePayments(gymId)
   const parsed = normalizeTableQuery(query, PAYMENT_SORTS)
-  const payments = await getPayments()
   const search = parsed.search.toLocaleLowerCase('es')
-  const status = typeof query.status === 'string' && query.status !== 'Todos' ? query.status : ''
-  const filtered = payments.filter(payment => {
-    const matchesSearch = !search || `${payment.memberName} ${payment.description} ${payment.reference ?? ''} ${payment.voidReason ?? ''}`.toLocaleLowerCase('es').includes(search)
-    return matchesSearch && (!status || payment.status === status)
-  })
-  const sorted = [...filtered].sort(compareBy(payment => {
-    if (parsed.sort === 'amount') return payment.amount
-    if (parsed.sort === 'memberName') return payment.memberName
-    if (parsed.sort === 'dueDate') return payment.dueDate ?? ''
-    if (parsed.sort === 'status') return payment.status
-    return payment.createdAt
-  }, parsed.direction))
-  return sliceTable(sorted, parsed)
+  const status = typeof query.status === 'string' && PAYMENT_STATUSES.includes(query.status as PaymentStatus)
+    ? query.status as PaymentStatus
+    : null
+  const conditions = [eq(payments.gymId, gymId)]
+  if (status) conditions.push(eq(payments.status, status))
+  if (search) {
+    conditions.push(sql`position(${search} in lower(concat(${payments.memberName}, ' ', ${payments.description}, ' ', coalesce(${payments.reference}, ''), ' ', coalesce(${payments.voidReason}, '')))) > 0`)
+  }
+  const where = and(...conditions)
+  const sortColumn = parsed.sort === 'amount' ? payments.amount
+    : parsed.sort === 'memberName' ? payments.memberName
+      : parsed.sort === 'dueDate' ? payments.dueDate
+        : parsed.sort === 'status' ? payments.status
+          : payments.createdAt
+  const order = parsed.direction === 'desc' ? desc(sortColumn) : asc(sortColumn)
+  const [[countRow], rows] = await Promise.all([
+    db.select({ value: count() }).from(payments).where(where),
+    db.select(paymentColumns).from(payments).where(where)
+      .orderBy(order, desc(payments.createdAt), desc(payments.id))
+      .limit(parsed.pageSize).offset(parsed.offset),
+  ])
+  return buildTableResult(rows.map(toPaymentRecord), Number(countRow?.value ?? 0), parsed)
 }
 
 export async function createPayment(input: NewPaymentInput): Promise<PaymentRecord> {
@@ -243,6 +265,9 @@ export async function createPayment(input: NewPaymentInput): Promise<PaymentReco
   const descriptionForPayment = plan ? plan.name : description
 
   const row = await db.transaction(async tx => {
+    const [lockedMember] = await tx.select({ id: gymMembers.id }).from(gymMembers)
+      .where(and(eq(gymMembers.id, memberId), eq(gymMembers.gymId, gymId))).for('update').limit(1)
+    if (!lockedMember) throw new Error('Member not found')
     let effectiveStart = startsOn
     if (plan) {
       const [latest] = await tx.select({ endsOn: memberMemberships.endsOn }).from(memberMemberships)

@@ -14,6 +14,9 @@ type Props = {
   staffSession?: boolean
 }
 
+const PORTAL_CODE_STORAGE_KEY = 'pulso:portal-code'
+const SIGN_IN_RETURN = '/sign-in?next=%2Fportal%2Factivar'
+
 const benefits = [
   { icon: QrCode, title: 'Pase de acceso', copy: 'Tu código QR para entrar al gimnasio.' },
   { icon: CalendarDays, title: 'Clases y reservas', copy: 'Reserva tu lugar y cancela cuando lo necesites.' },
@@ -25,6 +28,7 @@ export default function PortalEntry({ signedIn, initialCode = '', autoActivate =
   const [rawCode, setRawCode] = useState(() => normalizePortalCode(initialCode) ?? '')
   const [error, setError] = useState<string | null>(null)
   const [isPending, startTransition] = useTransition()
+  const [redirectingToSignIn, setRedirectingToSignIn] = useState(false)
   const attempted = useRef(false)
   const displayCode = rawCode ? formatPortalCode(rawCode) : ''
 
@@ -41,14 +45,41 @@ export default function PortalEntry({ signedIn, initialCode = '', autoActivate =
     })
   }
 
+  // El código recibido por enlace se mueve a sessionStorage y se borra de la
+  // URL antes de cualquier redirección al inicio de sesión.
+  useEffect(() => {
+    const normalized = normalizePortalCode(initialCode)
+    if (!normalized) return
+    try {
+      sessionStorage.setItem(PORTAL_CODE_STORAGE_KEY, normalized)
+    } catch {
+      // Sin sessionStorage el usuario puede escribir el código manualmente.
+    }
+    setRawCode(normalized)
+    if (!signedIn) {
+      setRedirectingToSignIn(true)
+      router.replace(SIGN_IN_RETURN)
+      return
+    }
+    router.replace('/portal/activar')
+  }, [initialCode, router, signedIn])
+
   useEffect(() => {
     if (!autoActivate || !signedIn || attempted.current) return
-    const normalized = normalizePortalCode(initialCode)
+    let normalized = normalizePortalCode(rawCode)
+    if (!normalized) {
+      try {
+        normalized = normalizePortalCode(sessionStorage.getItem(PORTAL_CODE_STORAGE_KEY) ?? '')
+        if (normalized) sessionStorage.removeItem(PORTAL_CODE_STORAGE_KEY)
+      } catch {
+        normalized = null
+      }
+    }
     if (!normalized) return
     attempted.current = true
     activate(normalized)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [autoActivate, signedIn, initialCode])
+  }, [autoActivate, signedIn])
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -58,7 +89,12 @@ export default function PortalEntry({ signedIn, initialCode = '', autoActivate =
       return
     }
     if (!signedIn) {
-      router.push(`/sign-in?next=${encodeURIComponent(`/portal/activar?codigo=${normalized}`)}`)
+      try {
+        sessionStorage.setItem(PORTAL_CODE_STORAGE_KEY, normalized)
+      } catch {
+        // Sin sessionStorage se conserva en el campo del formulario.
+      }
+      router.push(SIGN_IN_RETURN)
       return
     }
     activate(normalized)
@@ -96,11 +132,11 @@ export default function PortalEntry({ signedIn, initialCode = '', autoActivate =
 
       <section className="portal-entry-panel" aria-labelledby="portal-entry-title">
         <div className="portal-entry-card">
-          {isPending && autoActivate ? (
+          {(isPending && autoActivate) || redirectingToSignIn ? (
             <div className="portal-activating" role="status">
               <span className="portal-spinner" aria-hidden="true" />
-              <h1 id="portal-entry-title">Activando tu acceso…</h1>
-              <p>Estamos vinculando tu cuenta con tu perfil de socio.</p>
+              <h1 id="portal-entry-title">{redirectingToSignIn ? 'Preparando tu acceso…' : 'Activando tu acceso…'}</h1>
+              <p>{redirectingToSignIn ? 'Te llevamos a iniciar sesión para vincular tu código.' : 'Estamos vinculando tu cuenta con tu perfil de socio.'}</p>
             </div>
           ) : (
             <>
