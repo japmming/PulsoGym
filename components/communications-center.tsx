@@ -1,23 +1,18 @@
 ﻿"use client"
 
-import { useEffect, useState } from "react"
+import { useMemo, useState } from "react"
 import { ArrowUpRight, CalendarClock, Clock3, MessageCircle, Search, Send, UsersRound } from "lucide-react"
 import type { CommunicationSegment } from "@/lib/notifications"
 import { whatsappHref } from "@/lib/whatsapp"
 import Pagination, { TableSort, type SortOption } from "@/components/pagination"
-import { usePagedTable } from "@/components/use-paged-table"
-import type { TableResult } from "@/lib/pagination"
-import { listCommunicationRecipients, type CommunicationData } from "@/app/actions/communications"
+import { DEFAULT_PAGE_SIZE } from "@/lib/pagination"
+import { sliceCommunicationRecipients, type CommunicationItem, type CommunicationTableQuery } from "@/lib/communication-table"
+import type { CommunicationData } from "@/app/actions/communications"
 
-type Contact = { id: string; memberName: string; phone: string | null }
-type Expiring = Contact & { planName: string; endsOn: string; daysLeft: number }
-type ClassReminder = Contact & { className: string; coach: string; startsAt: string; category: string }
-type Inactive = Contact & { lastVisit: string | null }
-type FormerMember = Contact & { planName: string; endsOn: string; daysSinceEnd: number }
-type Birthday = Contact & { birthdayOn: string; daysUntil: number }
-type Props = { data: CommunicationData; initialTable: TableResult<Item>; onAddContact: () => void; initialSegment?: CommunicationSegment }
+type Props = { data: CommunicationData; onAddContact: () => void; initialSegment?: CommunicationSegment }
 type Segment = CommunicationSegment
-type Item = Expiring | Inactive | FormerMember | ClassReminder | Birthday
+type Item = CommunicationItem
+type Query = CommunicationTableQuery & { segment: Segment; direction: "asc" | "desc" }
 
 const SORT_OPTIONS: readonly SortOption[] = [
   { value: "urgency", label: "Urgencia" },
@@ -77,25 +72,26 @@ function dateLabel(value: string) {
   return new Intl.DateTimeFormat("es-PE", { weekday: "long", day: "numeric", month: "long", hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "America/Lima" }).format(new Date(value))
 }
 
-export default function CommunicationsCenter({ data, initialTable, onAddContact, initialSegment = "Vencimientos" }: Props) {
-  const [segment, setSegment] = useState<Segment>(initialSegment)
+export default function CommunicationsCenter({ data, onAddContact, initialSegment = "Vencimientos" }: Props) {
+  const [query, setQuery] = useState<Query>({
+    page: 1,
+    pageSize: DEFAULT_PAGE_SIZE,
+    sort: "urgency",
+    direction: "asc",
+    search: "",
+    segment: initialSegment,
+  })
   const [template, setTemplate] = useState<string | null>(null)
-  const {
-    result: pageData,
-    query,
-    patch,
-    setPage,
-    setSort,
-  } = usePagedTable<Item, { page: number; pageSize: number; sort: string; direction: "asc" | "desc"; search: string; segment: string }>(
-    initialTable,
-    async next => {
-      const result = await listCommunicationRecipients(next)
-      return { items: result.items as Item[], total: result.total, page: result.page, pageCount: result.pageCount, pageSize: result.pageSize }
-    },
-    { page: 1, pageSize: initialTable.pageSize, sort: "urgency", direction: "asc", search: "", segment: initialSegment },
-  )
+  const segment = query.segment
 
-  useEffect(() => { patch({ segment, page: 1 }) }, [segment, patch])
+  // El servidor ya entrega todos los segmentos para el layout; filtrar, ordenar
+  // y paginar en memoria evita recalcularlos y hacer un viaje al servidor en
+  // cada clic de pestaña, búsqueda o cambio de página.
+  const pageData = useMemo(() => sliceCommunicationRecipients(data, query), [data, query])
+
+  function patch(partial: Partial<Query>) {
+    setQuery(current => ({ ...current, ...partial, page: partial.page ?? 1 }))
+  }
 
   function messageFor(item: Item) {
     if ("daysSinceEnd" in item) {
@@ -173,12 +169,12 @@ export default function CommunicationsCenter({ data, initialTable, onAddContact,
           </div>
         </div>
         <div className="audience-tabs" role="tablist" aria-label="Segmentos de comunicación">
-          {(Object.keys(counts) as Segment[]).map(name => <button key={name} type="button" role="tab" aria-selected={segment === name} className={`audience-tab ${segment === name ? "active" : ""}`} onClick={() => { setSegment(name); setTemplate(null) }}>{name}<span>{counts[name]}</span></button>)}
+          {(Object.keys(counts) as Segment[]).map(name => <button key={name} type="button" role="tab" aria-selected={segment === name} className={`audience-tab ${segment === name ? "active" : ""}`} onClick={() => { patch({ segment: name }); setTemplate(null) }}>{name}<span>{counts[name]}</span></button>)}
         </div>
         <div className="communication-list-head">
           <div><strong>{segmentDetails[segment].title}</strong><p>{segmentDetails[segment].description}</p></div>
           <div className="communication-list-tools">
-            <TableSort value={query.sort ?? "urgency"} direction={query.direction === "desc" ? "desc" : "asc"} options={SORT_OPTIONS} onChange={({ value, direction }) => setSort(value, direction)} />
+            <TableSort value={query.sort ?? "urgency"} direction={query.direction === "desc" ? "desc" : "asc"} options={SORT_OPTIONS} onChange={({ value, direction }) => patch({ sort: value, direction })} />
             <span className="audience-count">{pageData.total} socios</span>
           </div>
         </div>
@@ -197,7 +193,7 @@ export default function CommunicationsCenter({ data, initialTable, onAddContact,
             return <article className="communication-person" key={item.id}><span className="member-avatar tint-lime">{item.memberName.trim().split(/\s+/).slice(0, 2).map(part => part[0]).join("").toUpperCase()}</span><span className="communication-person-copy"><strong>{item.memberName}</strong><small>{detail}</small></span>{hasPhone ? <a className="whatsapp-send" href={whatsappHref(item.phone!, messageFor(item))} target="_blank" rel="noreferrer" aria-label={`Abrir WhatsApp para ${item.memberName}`}><MessageCircle size={14} /> Preparar mensaje <ArrowUpRight size={13} /></a> : <button type="button" className="contact-needed" onClick={onAddContact}>Agregar teléfono</button>}</article>
           })}
           {items.length === 0 && <div className="communication-empty"><span className="communication-empty-icon"><Send size={18} /></span><strong>Todo al día</strong><p>No hay socios en este segmento por ahora. La lista se actualiza con tus membresías, accesos y reservas.</p></div>}
-          <Pagination page={pageData.page} pageCount={pageData.pageCount} total={pageData.total} pageSize={pageData.pageSize} onPageChange={setPage} onPageSizeChange={pageSize => patch({ pageSize })} noun="socios" />
+          <Pagination page={pageData.page} pageCount={pageData.pageCount} total={pageData.total} pageSize={pageData.pageSize} onPageChange={page => setQuery(current => ({ ...current, page }))} onPageSizeChange={pageSize => patch({ pageSize })} noun="socios" />
         </div>
       </div>
       <aside className="surface message-editor"><div className="eyebrow">PLANTILLA DE {segment.toUpperCase()}</div><h2>Tu mensaje</h2><p>Personaliza el texto antes de abrir WhatsApp. Cada botón prepara un mensaje individual, sin enviarlo automáticamente.</p><label htmlFor="message-template">Mensaje para el socio</label><textarea id="message-template" value={currentTemplate} onChange={event => setTemplate(event.target.value)} rows={7} /><div className="message-variables"><span>Variables disponibles</span><small>{segment === "Vencimientos" ? "{nombre} · {gimnasio} · {plan} · {fecha}" : segment === "Sin acceso" ? "{nombre} · {gimnasio}" : segment === "Sin membresía" ? "{nombre} · {gimnasio} · {plan} · {dias}" : segment === "Clases" ? "{nombre} · {clase} · {coach} · {fecha}" : "{nombre} · {gimnasio}"}</small></div><button type="button" className="template-reset" onClick={() => setTemplate(null)}>Restaurar plantilla</button><div className="manual-note"><MessageCircle size={15} /><span>WhatsApp se abre con el texto listo. Tú revisas y pulsas enviar.</span></div></aside>

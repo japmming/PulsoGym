@@ -1,5 +1,5 @@
 import CommunicationsPage from '@/components/communications-page'
-import { getCommunicationData, listCommunicationRecipients } from '@/app/actions/communications'
+import { getCommunicationData } from '@/app/actions/communications'
 import { resolveDashboardAccess } from '@/lib/dashboard-access'
 import type { CommunicationSegment } from '@/lib/notifications'
 
@@ -17,10 +17,9 @@ export default async function ComunicacionesPage({
   await resolveDashboardAccess('communications.view')
   const params = await searchParams
   const segment = resolveSegment(params.segment)
-  const [data, initialTable] = await Promise.all([
-    getCommunicationData(),
-    listCommunicationRecipients({ page: 1, pageSize: 10, sort: 'urgency', direction: 'asc', segment }),
-  ])
+  // El layout y esta página comparten el mismo cálculo por `cache()`; el
+  // listado se deriva en el cliente a partir de `data`, sin viajes extra.
+  const data = await getCommunicationData()
 
-  return <CommunicationsPage data={data} initialTable={initialTable} initialSegment={segment} />
+  return <CommunicationsPage data={data} initialSegment={segment} />
 }

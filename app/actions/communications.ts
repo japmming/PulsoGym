@@ -1,13 +1,20 @@
 'use server'
 
-import { and, asc, desc, eq, gte, inArray, lte } from 'drizzle-orm'
+import { cache } from 'react'
+import { and, asc, desc, eq, gte, lte } from 'drizzle-orm'
 import { db } from '@/lib/db'
 import { requireGymContext } from '@/lib/gym-context'
-import { checkinRecords, classReservations, classSessions, gymMembers, gymProfiles, memberMemberships, membershipPlans } from '@/lib/db/schema'
-import { compareBy, normalizeTableQuery, sliceTable, type TableQuery } from '@/lib/pagination'
+import { checkinRecords, classReservations, classSessions, gymMembers, memberMemberships, membershipPlans } from '@/lib/db/schema'
+
+const localDateFormatters = new Map<string, Intl.DateTimeFormat>()
 
 function localDate(timeZone: string, date = new Date()) {
-  return new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(date)
+  let formatter = localDateFormatters.get(timeZone)
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' })
+    localDateFormatters.set(timeZone, formatter)
+  }
+  return formatter.format(date)
 }
 
 function normalizeName(value: string) {
@@ -31,47 +38,24 @@ function nextBirthday(birthDate: string, today: string) {
 }
 
 export type CommunicationData = Awaited<ReturnType<typeof getCommunicationData>>
-export type CommunicationTableQuery = TableQuery & { segment?: string | null }
 
-const COMM_SORTS = ['name', 'urgency'] as const
-
-function segmentItems(data: CommunicationData, segment: string) {
-  if (segment === 'Sin acceso') return data.inactive
-  if (segment === 'Sin membresía') return data.withoutMembership
-  if (segment === 'Clases') return data.classReminders
-  if (segment === 'Cumpleaños') return data.birthdays
-  return data.endingSoon
-}
-
-/** Listado paginado por segmento para comunicaciones. */
-export async function listCommunicationRecipients(query: CommunicationTableQuery = {}) {
-  const data = await getCommunicationData()
-  const parsed = normalizeTableQuery(query, COMM_SORTS)
-  const segment = typeof query.segment === 'string' ? query.segment : 'Vencimientos'
-  const search = parsed.search.toLocaleLowerCase('es')
-  const items = segmentItems(data, segment).filter(item => !search || `${item.memberName} ${item.phone ?? ''}`.toLocaleLowerCase('es').includes(search))
-  const sorted = [...items].sort(compareBy((item: any) => {
-    if (parsed.sort === 'name') return item.memberName
-    if ('daysLeft' in item) return item.daysLeft
-    if ('daysSinceEnd' in item) return -item.daysSinceEnd
-    if ('daysUntil' in item) return item.daysUntil
-    if ('startsAt' in item) return item.startsAt
-    return 0
-  }, parsed.direction))
-  return { ...sliceTable(sorted, parsed), data }
-}
-
-export async function getCommunicationData() {
-  const { gymId } = await requireGymContext('communications.view')
-  const [profile] = await db.select({ name: gymProfiles.name, timezone: gymProfiles.timezone }).from(gymProfiles).where(eq(gymProfiles.id, gymId)).limit(1)
-  const timezone = profile?.timezone ?? 'America/Lima'
+/**
+ * `cache()` deduplica el cálculo entre el layout y la página durante la misma
+ * petición: antes se ejecutaba hasta tres veces por carga.
+ */
+export const getCommunicationData = cache(async () => {
+  const { gymId, gym } = await requireGymContext('communications.view')
+  const timezone = gym.timezone
   const today = localDate(timezone)
   const inSevenDays = localDate(timezone, new Date(Date.now() + 7 * 86_400_000))
   const cutoff = localDate(timezone, new Date(Date.now() - 30 * 86_400_000))
   const now = new Date()
   const inOneDay = new Date(now.getTime() + 24 * 60 * 60 * 1000)
 
-  const [members, assignments, recentCheckins, sessions] = await Promise.all([
+  // Una sola ronda de consultas en paralelo: el layout ya trae nombre y zona
+  // horaria del gimnasio, y las reservas se unen a sus clases en la propia
+  // consulta para evitar un segundo viaje secuencial a la base de datos.
+  const [members, assignments, recentCheckins, upcomingReservations] = await Promise.all([
     db.select({ id: gymMembers.id, name: gymMembers.name, phone: gymMembers.phone, birthDate: gymMembers.birthDate, status: gymMembers.status })
       .from(gymMembers).where(eq(gymMembers.gymId, gymId)),
     db.select({ id: memberMemberships.id, memberId: memberMemberships.memberId, memberName: memberMemberships.memberName, endsOn: memberMemberships.endsOn, startsOn: memberMemberships.startsOn, status: memberMemberships.status, planName: membershipPlans.name })
@@ -79,9 +63,26 @@ export async function getCommunicationData() {
       .leftJoin(membershipPlans, and(eq(membershipPlans.id, memberMemberships.planId), eq(membershipPlans.gymId, gymId)))
       .where(eq(memberMemberships.gymId, gymId))
       .orderBy(desc(memberMemberships.endsOn)),
-    db.select({ membershipId: checkinRecords.membershipId, checkedAt: checkinRecords.checkedAt })
-      .from(checkinRecords).where(and(eq(checkinRecords.gymId, gymId), gte(checkinRecords.localDate, cutoff))).orderBy(desc(checkinRecords.checkedAt)),
-    db.select().from(classSessions).where(and(eq(classSessions.gymId, gymId), gte(classSessions.startsAt, now), lte(classSessions.startsAt, inOneDay))).orderBy(asc(classSessions.startsAt)).limit(100),
+    db.select({ membershipId: checkinRecords.membershipId })
+      .from(checkinRecords).where(and(eq(checkinRecords.gymId, gymId), gte(checkinRecords.localDate, cutoff))),
+    db.select({
+      reservationId: classReservations.id,
+      memberId: classReservations.memberId,
+      memberName: classReservations.memberName,
+      className: classSessions.name,
+      coach: classSessions.coach,
+      startsAt: classSessions.startsAt,
+      category: classSessions.category,
+    })
+      .from(classReservations)
+      .innerJoin(classSessions, and(eq(classSessions.id, classReservations.sessionId), eq(classSessions.gymId, gymId)))
+      .where(and(
+        eq(classReservations.gymId, gymId),
+        eq(classReservations.status, 'booked'),
+        gte(classSessions.startsAt, now),
+        lte(classSessions.startsAt, inOneDay),
+      ))
+      .orderBy(asc(classSessions.startsAt), asc(classReservations.createdAt)),
   ])
 
   const byId = new Map(members.map(member => [member.id, member]))
@@ -149,23 +150,18 @@ export async function getCommunicationData() {
     }]
   }).sort((a, b) => b.daysSinceEnd - a.daysSinceEnd)
 
-  const reservations = sessions.length ? await db.select().from(classReservations)
-    .where(and(eq(classReservations.gymId, gymId), inArray(classReservations.sessionId, sessions.map(session => session.id)), eq(classReservations.status, 'booked')))
-    .orderBy(asc(classReservations.createdAt)) : []
-  const sessionsById = new Map(sessions.map(session => [session.id, session]))
-  const classReminders = reservations.map(reservation => {
-    const session = sessionsById.get(reservation.sessionId)
+  const classReminders = upcomingReservations.map(reservation => {
     const member = resolveMember(reservation)
-    return session && member && member.status === 'active' ? {
-      id: reservation.id,
+    return member && member.status === 'active' ? {
+      id: reservation.reservationId,
       memberName: member.name,
       phone: member.phone,
-      className: session.name,
-      coach: session.coach,
-      startsAt: session.startsAt.toISOString(),
-      category: session.category,
+      className: reservation.className,
+      coach: reservation.coach,
+      startsAt: reservation.startsAt.toISOString(),
+      category: reservation.category,
     } : null
   }).filter((item): item is NonNullable<typeof item> => item !== null)
 
-  return { gymName: profile?.name ?? 'tu gimnasio', endingSoon, classReminders, inactive, withoutMembership, birthdays }
-}
+  return { gymName: gym.name, endingSoon, classReminders, inactive, withoutMembership, birthdays }
+})
